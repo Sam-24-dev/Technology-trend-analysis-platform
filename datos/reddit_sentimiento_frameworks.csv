@@ -1,6 +1,6 @@
 framework,total_menciones,positivos,neutros,negativos,% positivo,% neutro,% negativo
-Django,14,14,0,0,100.0,0.0,0.0
-FastAPI,23,21,0,2,91.3,0.0,8.7
-Laravel,44,35,0,9,79.55,0.0,20.45
-Express,176,124,26,26,70.45,14.77,14.77
-Spring,26,17,6,3,65.38,23.08,11.54
+Django,18,18,0,0,100.0,0.0,0.0
+FastAPI,24,24,0,0,100.0,0.0,0.0
+Laravel,35,28,2,5,80.0,5.71,14.29
+Express,182,131,23,28,71.98,12.64,15.38
+Spring,31,22,6,3,70.97,19.35,9.68
