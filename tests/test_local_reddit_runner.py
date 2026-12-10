@@ -150,13 +150,13 @@ def test_source_validation_failure_rolls_back_before_any_publication_step():
     integrity = runner.index("Assert-RedditSourcePackage -BaselineMentions", runtime)
     rollback = runner.index("Restore-RedditOutputSnapshot", integrity)
     publication = runner.index("Invoke-SourcePublication -Snapshot $outputSnapshot", rollback)
-    branch = runner.index('Run-Step "git checkout branch"')
+    branch = runner.index('Run-Step "git worktree add"')
     commit = runner.index('Run-Step "git commit"')
-    push = runner.index('Run-Step "git push"')
-    pull_request = runner.index("gh pr create")
+    restore = runner.index("Restore-RedditOutputSnapshotPaths", commit)
+    publish = runner.index("Invoke-PublicationCheck -Head", restore)
 
     assert snapshot < integrity < rollback < publication
-    assert branch < commit < push < pull_request
+    assert branch < commit < restore < publish
     assert "git clean" not in runner
     assert "git reset --" not in runner
     assert 'git checkout --' not in runner
@@ -268,6 +268,7 @@ def test_prepublication_failure_executes_rollback_without_publication(tmp_path):
         preamble
         + r'''
 Set-Location $repo
+$PreparedMainSha = (git rev-parse HEAD).Trim()
 $outputSnapshot = New-RedditOutputSnapshot -ProjectRoot $repo -RelativePaths @(
   "datos/reddit_temas_emergentes.csv",
   "datos/source_packages/reddit/receipt.json",

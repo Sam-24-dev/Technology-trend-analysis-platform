@@ -203,7 +203,9 @@ $currentUtcDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
 $topicsLatest = Get-BridgeLatestDate -Path $topicsBridgePath
 $intersectionLatest = Get-BridgeLatestDate -Path $intersectionBridgePath
 
-if ($topicsLatest -eq $currentUtcDate -and $intersectionLatest -eq $currentUtcDate) {
+$pendingStem = Join-Path $stateDir "reddit-source-$($currentUtcDate.Replace('-', ''))"
+if ($topicsLatest -eq $currentUtcDate -and $intersectionLatest -eq $currentUtcDate -and
+    -not (Test-Path -LiteralPath "$pendingStem.json") -and -not (Test-Path -LiteralPath "$pendingStem.tmp")) {
   Set-Content -Path $stateFile -Value $windowKey -Encoding ASCII
   Write-Output "SKIP_ALREADY_UP_TO_DATE=$currentUtcDate"
   Write-Status -Outcome "skipped_up_to_date" -Message "The Reddit baseline was already up to date for $currentUtcDate. No PR was created." -WindowKey $windowKey
@@ -216,7 +218,7 @@ Write-Host "==> guarded run reason=$Reason window=$windowKey"
 Write-Log "guard executing main script for $windowKey"
 
 Assert-RedditGitEnvironment
-$commandLine = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$mainScript`" -PreparedMainSha $preparedSha 2>&1"
+$commandLine = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$mainScript`" -PreparedMainSha $preparedSha -WindowKey $windowKey 2>&1"
 $runOutput = New-Object System.Collections.Generic.List[string]
 & cmd.exe /d /c $commandLine | ForEach-Object {
   $line = [string]$_

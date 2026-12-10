@@ -273,7 +273,7 @@ def test_revision_assertions_precede_baseline_and_publication():
     runtime = runner.split("Set-Location $repo", 1)[1]
     assert runtime.index("Assert-PreparedMainSha") < runtime.index("$baselineMentions =")
     publication = runner.split("function Invoke-SourcePublication", 1)[1].split("Set-Location $repo", 1)[0]
-    assert publication.index("Assert-PreparedMainSha") < publication.index('Run-Step "git checkout branch"')
+    assert publication.index("Assert-PreparedMainSha") < publication.index('Run-Step "git worktree add"')
 
 
 @pytest.mark.parametrize("control", ["scripts/check_reddit_package_admission.py", "backend/reddit_source_package.py"])
