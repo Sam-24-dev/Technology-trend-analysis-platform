@@ -2,28 +2,29 @@
 
 import ctypes
 from ctypes import wintypes as wt
-import json
+from contextlib import ExitStack
+import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
-import sys
 import tempfile
 import time
-import uuid
+
+
+CREATE_SUSPENDED = 0x00000004
 
 
 def kernel():
     api = ctypes.WinDLL("kernel32", use_last_error=True)
     signatures = {
         "CreateJobObjectW": (wt.HANDLE, [wt.LPVOID, wt.LPCWSTR]),
-        "CreateEventW": (wt.HANDLE, [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]),
-        "OpenEventW": (wt.HANDLE, [wt.DWORD, wt.BOOL, wt.LPCWSTR]),
         "AssignProcessToJobObject": (wt.BOOL, [wt.HANDLE, wt.HANDLE]),
         "SetInformationJobObject": (wt.BOOL, [wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD]),
         "QueryInformationJobObject": (wt.BOOL, [wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD, wt.LPVOID]),
         "TerminateJobObject": (wt.BOOL, [wt.HANDLE, wt.UINT]),
         "WaitForSingleObject": (wt.DWORD, [wt.HANDLE, wt.DWORD]),
-        "SetEvent": (wt.BOOL, [wt.HANDLE]),
+        "ResumeThread": (wt.DWORD, [wt.HANDLE]),
         "CloseHandle": (wt.BOOL, [wt.HANDLE]),
     }
     for name, (restype, args) in signatures.items():
@@ -66,66 +67,72 @@ def stop_job(api, job):
         time.sleep(0.01)
 
 
+def create_suspended(args, cwd, env, streams):
+    import _winapi
+    import msvcrt
+
+    executable = shutil.which(args[0], path=env.get("PATH", os.defpath))
+    if not executable or Path(executable).suffix.lower() != ".exe":
+        raise FileNotFoundError("Publication requires a native executable")
+    executable = str(Path(executable).resolve())
+    # CPython accepts the standard handles plus an explicit inheritance list.
+    current = _winapi.GetCurrentProcess()
+    with ExitStack() as handles:
+        inherited = []
+        for stream in streams:
+            handle = _winapi.DuplicateHandle(current, msvcrt.get_osfhandle(stream.fileno()),
+                                              current, 0, True, _winapi.DUPLICATE_SAME_ACCESS)
+            handles.callback(_winapi.CloseHandle, handle)
+            inherited.append(handle)
+        startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESTDHANDLES,
+                                         hStdInput=inherited[0], hStdOutput=inherited[1], hStdError=inherited[2],
+                                         lpAttributeList={"handle_list": inherited})
+        return _winapi.CreateProcess(executable, subprocess.list2cmdline([executable, *args[1:]]),
+                                     None, None, True, CREATE_SUSPENDED, env, os.fspath(cwd), startup)
+
+
 def run_command(args, *, cwd, timeout, env):
     if os.name != "nt":
         raise RuntimeError("Publication process containment requires Windows")
+    import _winapi
+
     deadline = time.monotonic() + timeout
     api = kernel()
-    job = checked(api.CreateJobObjectW(None, None))
-    event = None
-    process = None
-    assigned = False
-    try:
+    with ExitStack() as owned:
+        job = checked(api.CreateJobObjectW(None, None))
+        owned.callback(api.CloseHandle, job)
         limits = Limits(flags=0x2000)  # KILL_ON_JOB_CLOSE; no breakaway permission.
         checked(api.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
-        name = "Local\\TTAP-publication-" + uuid.uuid4().hex
-        event = checked(api.CreateEventW(None, False, False, name))
-        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            process = subprocess.Popen(
-                [sys.executable, "-I", "-B", str(Path(__file__).resolve()),
-                 name, str(deadline), json.dumps(args)],
-                cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env,
-            )
-            # The worker cannot launch the operation until it belongs to this job.
-            checked(api.AssignProcessToJobObject(job, wt.HANDLE(int(process._handle))))
+        stdin = owned.enter_context(open(os.devnull, "rb"))
+        out = owned.enter_context(tempfile.TemporaryFile())
+        err = owned.enter_context(tempfile.TemporaryFile())
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(args, timeout)
+        process, thread, _, _ = create_suspended(args, cwd, env, (stdin, out, err))
+        owned.callback(_winapi.CloseHandle, process)
+        owned.callback(_winapi.CloseHandle, thread)
+        assigned = False
+        try:
+            checked(api.AssignProcessToJobObject(job, process))
             assigned = True
-            checked(api.SetEvent(event))
-            expired = False
-            try:
-                process.wait(timeout=max(0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                expired = True
-            finally:
-                stop_job(api, job)
-                process.wait(timeout=5)
-            if expired or process.returncode == 124:
+            if time.monotonic() >= deadline:
                 raise subprocess.TimeoutExpired(args, timeout)
-            out.seek(0)
-            err.seek(0)
-            return subprocess.CompletedProcess(args, process.returncode, out.read(), err.read())
-    finally:
-        if process is not None and not assigned:
-            # This is the unstarted gate worker, never an unrelated process.
-            process.kill()
-            process.wait(timeout=5)
-        if event is not None:
-            api.CloseHandle(event)
-        api.CloseHandle(job)
-
-
-def worker():
-    api = kernel()
-    event = checked(api.OpenEventW(0x100000, False, sys.argv[1]))
-    try:
-        wait = max(0, float(sys.argv[2]) - time.monotonic())
-        if api.WaitForSingleObject(event, int(wait * 1000)) != 0:
-            return 124
-    finally:
-        api.CloseHandle(event)
-    if time.monotonic() >= float(sys.argv[2]):
-        return 124
-    return subprocess.call(json.loads(sys.argv[3]), stdin=subprocess.DEVNULL)
-
-
-if __name__ == "__main__":
-    sys.exit(worker())
+            if api.ResumeThread(thread) != 1:
+                raise RuntimeError("Cannot resume the contained publication process")
+            wait_ms = math.ceil(max(0, deadline - time.monotonic()) * 1000)
+            if _winapi.WaitForSingleObject(process, wait_ms) == _winapi.WAIT_TIMEOUT:
+                raise subprocess.TimeoutExpired(args, timeout)
+            returncode = _winapi.GetExitCodeProcess(process)
+        finally:
+            if assigned:
+                stop_job(api, job)
+            else:
+                try:
+                    _winapi.TerminateProcess(process, 124)
+                except OSError as exc:
+                    raise RuntimeError("Suspended publication process termination is UNKNOWN; do not retry") from exc
+            if _winapi.WaitForSingleObject(process, 5000) != _winapi.WAIT_OBJECT_0:
+                raise RuntimeError("Owned publication process termination is UNKNOWN; do not retry")
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(args, returncode, out.read(), err.read())

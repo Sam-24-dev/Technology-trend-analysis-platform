@@ -56,6 +56,60 @@ def test_real_helper_timeout_stops_descendant(tmp_path, monkeypatch):
     print(f"deadline=6.000 elapsed={duration:.3f} descendant_terminated=1")
 
 
+@pytest.mark.parametrize("failure", ["assignment", "cutoff"])
+def test_suspended_operation_is_not_started(tmp_path, monkeypatch, failure):
+    import _winapi
+
+    api = process.kernel()
+    assign = api.AssignProcessToJobObject
+    launch = _winapi.CreateProcess
+    handles = []
+    crossed_cutoff = False
+    real_clock = time.monotonic
+
+    def capture_handle(*args):
+        info = launch(*args)
+        current = _winapi.GetCurrentProcess()
+        handles.append(_winapi.DuplicateHandle(current, info[0], current, 0, False, _winapi.DUPLICATE_SAME_ACCESS))
+        return info
+
+    def try_assign(job, handle):
+        nonlocal crossed_cutoff
+        if failure == "assignment":
+            ctypes.set_last_error(5)
+            return False
+        assigned = assign(job, handle)
+        crossed_cutoff = True
+        return assigned
+
+    def reject_resume(thread):
+        pytest.fail("The suspended operation must not be resumed")
+
+    monkeypatch.setattr(_winapi, "CreateProcess", capture_handle)
+    monkeypatch.setattr(api, "AssignProcessToJobObject", try_assign)
+    monkeypatch.setattr(api, "ResumeThread", reject_resume)
+    monkeypatch.setattr(process, "kernel", lambda: api)
+    monkeypatch.setattr(process, "time", type("FixtureClock", (), {
+        "monotonic": staticmethod(lambda: real_clock() + (100 if crossed_cutoff else 0)), "sleep": time.sleep,
+    }))
+    marker = tmp_path / "started"
+    try:
+        expected = OSError if failure == "assignment" else subprocess.TimeoutExpired
+        with pytest.raises(expected) as error:
+            process.run_command(
+                [sys.executable, "-I", "-B", "-c", "from pathlib import Path; Path('started').touch()"],
+                cwd=tmp_path, timeout=5, env=dict(os.environ),
+            )
+        if failure == "assignment":
+            assert error.value.winerror == 5
+        assert len(handles) == 1
+        assert _winapi.WaitForSingleObject(handles[0], 0) == _winapi.WAIT_OBJECT_0
+        assert not marker.exists()
+    finally:
+        for handle in handles:
+            _winapi.CloseHandle(handle)
+
+
 def test_process_captures_outputs_and_exit(tmp_path):
     result = process.run_command(
         [sys.executable, "-I", "-B", "-c",

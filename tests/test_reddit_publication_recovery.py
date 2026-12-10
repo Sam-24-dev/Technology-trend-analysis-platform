@@ -20,6 +20,8 @@ def git(root, *args):
 
 @pytest.fixture
 def delivery(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
     root = tmp_path / "producer"
     remote = tmp_path / "remote.git"
     root.mkdir()
@@ -54,7 +56,20 @@ def delivery(tmp_path, monkeypatch):
     git(work, "commit", "-m", "test: create source package")
     head = git(work, "rev-parse", "HEAD").decode().strip()
     git(root, "worktree", "remove", str(work))
-    monkeypatch.setattr(publisher, "check_origin", lambda _root: None)
+    def check_fixture_origin(cwd):
+        assert cwd == root
+        for flags in ((), ("--push",)):
+            urls = git(root, "remote", "get-url", "--all", *flags, "origin").decode().splitlines()
+            assert urls == [str(remote)]
+
+    def local_git(args, *, cwd, timeout, env):
+        assert args[:2] == ("git", "ls-remote") or args[:4] == ("git", "-c", "remote.origin.mirror=false", "push")
+        check_fixture_origin(cwd)
+        return subprocess.run(args, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL,
+                              capture_output=True, env=dict(env, GIT_ALLOW_PROTOCOL="file"))
+
+    monkeypatch.setattr(publisher, "check_origin", check_fixture_origin)
+    monkeypatch.setattr(publisher, "run_command", local_git)
     monkeypatch.setattr(publisher.clock, "sleep", lambda _seconds: None)
     return root, remote, base, branch, head, finish, end
 
