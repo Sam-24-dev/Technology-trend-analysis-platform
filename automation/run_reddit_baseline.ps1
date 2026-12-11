@@ -1,11 +1,11 @@
-param([string]$PreparedMainSha = "")
+param([string]$PreparedMainSha = "", [string]$WindowKey = "")
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $py = Join-Path $repo ".venv311\Scripts\python.exe"
 Import-Module (Join-Path $PSScriptRoot "reddit_output_transaction.psm1") -Force
 
 $utcDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
-$branch = "reddit-source-$((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmm'))"
+$branch = "reddit-source-$($utcDate.Replace('-', ''))"
 $filesToStage = @(
   "datos/reddit_sentimiento_frameworks.csv",
   "datos/reddit_temas_emergentes.csv",
@@ -63,8 +63,8 @@ function Get-TopicMentions {
 }
 
 function Assert-RedditSourcePackage {
-  param([int]$BaselineMentions)
-  $receiptPath = Join-Path $repo $filesToStage[2]
+  param([int]$BaselineMentions, [string]$Root = $repo)
+  $receiptPath = Join-Path $Root $filesToStage[2]
   if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw "Missing Reddit receipt" }
   $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
   if ($receipt.source -ne "reddit" -or $receipt.source_date_utc -ne $utcDate -or
@@ -78,10 +78,10 @@ function Assert-RedditSourcePackage {
     throw "Reddit extraction disagreed with the UTC reference date"
   }
   foreach ($name in @("reddit_sentimiento_frameworks.csv", "reddit_temas_emergentes.csv")) {
-    $rootPath = Join-Path $repo "datos\$name"
-    $latestPath = Join-Path $repo "datos\latest\$name"
+    $rootPath = Join-Path $Root "datos\$name"
+    $latestPath = Join-Path $Root "datos\latest\$name"
     $dataset = if ($name.StartsWith("reddit_sentimiento")) { "reddit_sentimiento" } else { "reddit_temas" }
-    $historyPath = Join-Path $repo "datos\history\$dataset\year=$($parts[0])\month=$($parts[1])\day=$($parts[2])\$name"
+    $historyPath = Join-Path $Root "datos\history\$dataset\year=$($parts[0])\month=$($parts[1])\day=$($parts[2])\$name"
     $expectedHash = [string]$receipt.outputs.$name.sha256
     if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw "Missing Reddit output hash: $name" }
     foreach ($path in @($rootPath, $latestPath, $historyPath)) {
@@ -91,7 +91,7 @@ function Assert-RedditSourcePackage {
       }
     }
   }
-  $mentions = Get-TopicMentions -Path (Join-Path $repo $filesToStage[1])
+  $mentions = Get-TopicMentions -Path (Join-Path $Root $filesToStage[1])
   if ($mentions -ne $receipt.outputs.'reddit_temas_emergentes.csv'.mentions_total -or
       $mentions -lt 400 -or $mentions -lt [math]::Ceiling($BaselineMentions * 0.85)) {
     throw "Reddit coverage below 400 mentions or 85 percent of baseline"
@@ -99,56 +99,78 @@ function Assert-RedditSourcePackage {
 }
 
 function Invoke-SourcePublication {
-  param([Parameter(Mandatory = $true)]$Snapshot, [string]$ExpectedReceipt)
+  param([Parameter(Mandatory = $true)][string]$Publication, [string]$ExpectedReceipt)
   try {
     Assert-PreparedMainSha
-    Run-Step "git checkout branch" @("git", "checkout", "-b", $branch)
-    Run-Step "git add target files" (@("git", "add", "--") + $filesToStage)
-    $admittedIndex = Assert-LocalRedditAdmission -Index -ExpectedReceipt $ExpectedReceipt
-    Run-Step "git commit" @("git", "commit", "-m", "chore(data): refresh reddit source package $utcDate")
-    Assert-LocalRedditAdmission -ExpectedIndex $admittedIndex -ExpectedReceipt $ExpectedReceipt | Out-Null
-    Run-Step "git push" @("git", "push", "-u", "origin", $branch)
-    $body = @"
-## Summary
-- Refresh aggregated Reddit sentiment and topics for $utcDate.
-- Include the source extraction window, scope, counts and exact CSV hashes.
-- No cross-source or public frontend assets are changed.
-
-## Validation
-- Reddit source extraction completed for all ten configured subreddits.
-- UTC date, output-copy integrity and minimum 85% baseline mention coverage passed.
-"@
-    $prUrl = gh pr create --base main --head $branch --title "chore(data): refresh reddit source package $utcDate" --body $body
-    if ($LASTEXITCODE -ne 0) { throw "gh pr create failed with exit code $LASTEXITCODE" }
-    Run-Step "git checkout main after PR" @("git", "checkout", "main")
-    Remove-RedditOutputSnapshot -Snapshot $Snapshot
-    return $prUrl
+    Assert-CleanWorktree
+    if (@(git for-each-ref "refs/heads/$branch").Count -gt 0 -or $LASTEXITCODE -ne 0) {
+      throw "Local Sunday publication branch already exists; preserve it for inspection"
+    }
+    Run-Step "git add target files" (@("git", "-C", $Publication, "add", "--") + $filesToStage) | Out-Host
+    $admittedIndex = Assert-LocalRedditAdmission -Index -Root $Publication -ExpectedReceipt $ExpectedReceipt
+    Run-Step "git commit" @("git", "-C", $Publication, "commit", "-m", "chore(data): refresh reddit source package $utcDate") | Out-Host
+    Assert-LocalRedditAdmission -Root $Publication -ExpectedIndex $admittedIndex -ExpectedReceipt $ExpectedReceipt | Out-Null
+    $head = (git -C $Publication rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw "Cannot resolve publication commit" }
+    Assert-CleanWorktree
+    Run-Step "retain publication commit" @("git", "update-ref", "refs/heads/$branch", $head, ("0" * 40))
+    Run-Step "remove owned publication worktree" @("git", "worktree", "remove", "--", $Publication) | Out-Host
+    Assert-CleanWorktree
+    return Invoke-PublicationCheck -Head $head
   }
   catch {
-    $failure = $_
-    Write-Output "REDDIT_SOURCE_PUBLICATION_FAILED=1"
-    Write-Output "Git state was not rolled back; inspect branch, index, local commits and remote branch before retrying."
-    try {
-      if (-not (Test-Path -LiteralPath $Snapshot.BackupRoot -PathType Container)) { throw "Reddit output snapshot is missing" }
-      Restore-RedditOutputSnapshot -Snapshot $Snapshot
-      Write-Output "REDDIT_SOURCE_LOCAL_FILES_RESTORED=1"
-    }
-    catch {
-      Write-Output "REDDIT_SOURCE_LOCAL_FILE_RESTORE_FAILED=1"
-      throw "Publication failed: $($failure.Exception.Message); local file restore failed: $($_.Exception.Message)"
-    }
-    throw $failure
+    Write-Host "REDDIT_SOURCE_PUBLICATION_FAILED=1"
+    Write-Host "Preserve publication worktree and Git state for inspection: $Publication"
+    throw
   }
 }
 
-function Assert-LocalRedditAdmission {
-  param([switch]$Index, [switch]$Worktree, [string]$ExpectedIndex, [string]$ExpectedReceipt)
+function Get-PublicationOutputIdentity {
+  param([string]$Path)
+  for ($part = $Path; $part; $part = Split-Path -Parent $part) {
+    $item = Get-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+    if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Publication output or ancestor is a reparse point"
+    }
+  }
+  if (-not (Test-Path -LiteralPath $Path)) { return "absent" }
+  return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+function Invoke-PublicationCheck {
+  param([string]$Head)
   Assert-RedditGitEnvironment
-  $arguments = @("-I", "-B", (Join-Path $repo "scripts/check_reddit_package_admission.py"), "--root", $repo, "--base", $PreparedMainSha)
+  if (-not $WindowKey) { $WindowKey = Get-PublicationWindowKey }
+  $arguments = @("-I", "-B", (Join-Path $repo "scripts/publish_reddit_source_package.py"),
+                 "--root", $repo, "--window", $WindowKey, "--base", $PreparedMainSha)
+  if ($Head) { $arguments += @("--head", $Head) }
+  $result = @(& $py @arguments)
+  if ($LASTEXITCODE -ne 0) { throw "Reddit publication stopped; see diagnostic and retain pending commit" }
+  if ($result.Count -ne 1 -or $result[0] -notmatch '^(NO_PENDING_PUBLICATION|https://github\.com/Sam-24-dev/Technology-trend-analysis-platform/pull/[1-9][0-9]*)$') {
+    throw "Publication returned no verified result"
+  }
+  return [string]$result[0]
+}
+
+function Get-PublicationWindowKey {
+  $local = (Get-Date).ToUniversalTime().AddHours(-5)
+  if ($local.DayOfWeek -eq [DayOfWeek]::Sunday -and $local.TimeOfDay -ge [timespan]::FromHours(21)) {
+    return $local.ToString("yyyy-MM-dd")
+  }
+  if ($local.DayOfWeek -eq [DayOfWeek]::Monday -and $local.TimeOfDay -lt [timespan]::FromMinutes(90)) {
+    return $local.AddDays(-1).ToString("yyyy-MM-dd")
+  }
+  throw "Publication window closed"
+}
+
+function Assert-LocalRedditAdmission {
+  param([switch]$Index, [switch]$Worktree, [string]$ExpectedIndex, [string]$ExpectedReceipt, [string]$Root = $repo)
+  Assert-RedditGitEnvironment
+  $arguments = @("-I", "-B", (Join-Path $repo "scripts/check_reddit_package_admission.py"), "--root", $Root, "--base", $PreparedMainSha)
   if ($Worktree) { $arguments += "--worktree" }
   elseif ($Index) { $arguments += @("--index", "--expected-receipt", $ExpectedReceipt) }
   else {
-    $head = (git rev-parse HEAD).Trim()
+    $head = (git -C $Root rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Cannot resolve committed package SHA" }
     $arguments += @("--head", $head, "--expected-index", $ExpectedIndex, "--expected-receipt", $ExpectedReceipt)
   }
@@ -164,8 +186,20 @@ function Assert-LocalRedditAdmission {
 Set-Location $repo
 Assert-CleanWorktree
 Assert-PreparedMainSha
+foreach ($file in ($filesToStage + $ignoredOutputs)) {
+  Get-PublicationOutputIdentity (Join-Path $repo $file) | Out-Null
+}
+$previous = Invoke-PublicationCheck
+if ($previous -ne "NO_PENDING_PUBLICATION") {
+  Write-Output "PR_URL=$previous"
+  exit 0
+}
+if (@(git for-each-ref "refs/heads/$branch").Count -gt 0 -or $LASTEXITCODE -ne 0) {
+  throw "An unrecorded publication commit is retained for this window; inspect it before retrying"
+}
 $baselineMentions = Get-TopicMentions -Path (Join-Path $repo $filesToStage[1])
-$outputSnapshot = New-RedditOutputSnapshot -ProjectRoot $repo -RelativePaths ($filesToStage + $ignoredOutputs)
+$publication = Join-Path ([IO.Path]::GetTempPath()) ("ttap-reddit-publication-" + [guid]::NewGuid().ToString("N"))
+Run-Step "git worktree add" @("git", "worktree", "add", "--detach", "--", $publication, $PreparedMainSha) | Out-Host
 $env:ETL_REFERENCE_DATE_UTC = $utcDate
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:DATA_WRITE_LEGACY_CSV = "1"
@@ -182,18 +216,20 @@ $env:REDDIT_RSS_429_BACKOFF_SECONDS = "60"
 $env:REDDIT_RSS_MAX_ATTEMPTS = "2"
 
 try {
-  Run-Step "reddit source extraction" @($py, "backend\reddit_etl.py", "--source-package")
-  Assert-RedditSourcePackage -BaselineMentions $baselineMentions
-  $sourceReceipt = Assert-LocalRedditAdmission -Worktree
-  Restore-RedditOutputSnapshotPaths -Snapshot $outputSnapshot -RelativePaths $ignoredOutputs
+  # Load the original environment without copying it; imported project code comes from the isolated tree.
+  $bootstrap = "import runpy,sys; from pathlib import Path; from dotenv import load_dotenv; source=Path(sys.argv[1]); tree=Path(sys.argv[2]); load_dotenv(source / '.env'); script=tree / 'backend' / 'reddit_etl.py'; sys.path.insert(0,str(script.parent)); sys.argv=[str(script),'--source-package']; runpy.run_path(str(script),run_name='__main__')"
+  Push-Location $publication
+  try { Run-Step "reddit source extraction" @($py, "-B", "-c", $bootstrap, $repo, $publication) }
+  finally { Pop-Location }
+  Assert-RedditSourcePackage -BaselineMentions $baselineMentions -Root $publication
+  $sourceReceipt = Assert-LocalRedditAdmission -Worktree -Root $publication
+  Assert-CleanWorktree
 }
 catch {
-  $failure = $_
-  Write-Output "REDDIT_SOURCE_PACKAGE_FAILED_ROLLBACK=1"
-  if (Test-Path -LiteralPath $outputSnapshot.BackupRoot -PathType Container) { Restore-RedditOutputSnapshot -Snapshot $outputSnapshot }
-  Assert-CleanWorktree
-  throw $failure
+  Write-Host "REDDIT_SOURCE_PUBLICATION_FAILED=1"
+  Write-Host "Preserve isolated extraction worktree for inspection: $publication"
+  throw
 }
 
-$prUrl = Invoke-SourcePublication -Snapshot $outputSnapshot -ExpectedReceipt $sourceReceipt
+$prUrl = Invoke-SourcePublication -Publication $publication -ExpectedReceipt $sourceReceipt
 Write-Output "PR_URL=$prUrl"
