@@ -95,7 +95,7 @@ Assert-CleanWorktree''')
     env.pop("FIXTURE_SETTING", None)
     env.update(GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1",
                FIXTURE_PACKAGE=str(package), FIXTURE_PRODUCER=str(producer), FIXTURE_SCENARIO=scenario,
-               FIXTURE_PYTHON=sys.executable, TEMP=str(scratch), TMP=str(scratch), LOCALAPPDATA=str(scratch / "localapp"))
+               FIXTURE_PYTHON=sys.executable, TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch), LOCALAPPDATA=str(scratch / "localapp"))
 
     def git(*args):
         return subprocess.run(["git", "-C", str(producer), *args], env=env, check=True,
