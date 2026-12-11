@@ -63,8 +63,8 @@ function Get-TopicMentions {
 }
 
 function Assert-RedditSourcePackage {
-  param([int]$BaselineMentions)
-  $receiptPath = Join-Path $repo $filesToStage[2]
+  param([int]$BaselineMentions, [string]$Root = $repo)
+  $receiptPath = Join-Path $Root $filesToStage[2]
   if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw "Missing Reddit receipt" }
   $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
   if ($receipt.source -ne "reddit" -or $receipt.source_date_utc -ne $utcDate -or
@@ -78,10 +78,10 @@ function Assert-RedditSourcePackage {
     throw "Reddit extraction disagreed with the UTC reference date"
   }
   foreach ($name in @("reddit_sentimiento_frameworks.csv", "reddit_temas_emergentes.csv")) {
-    $rootPath = Join-Path $repo "datos\$name"
-    $latestPath = Join-Path $repo "datos\latest\$name"
+    $rootPath = Join-Path $Root "datos\$name"
+    $latestPath = Join-Path $Root "datos\latest\$name"
     $dataset = if ($name.StartsWith("reddit_sentimiento")) { "reddit_sentimiento" } else { "reddit_temas" }
-    $historyPath = Join-Path $repo "datos\history\$dataset\year=$($parts[0])\month=$($parts[1])\day=$($parts[2])\$name"
+    $historyPath = Join-Path $Root "datos\history\$dataset\year=$($parts[0])\month=$($parts[1])\day=$($parts[2])\$name"
     $expectedHash = [string]$receipt.outputs.$name.sha256
     if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw "Missing Reddit output hash: $name" }
     foreach ($path in @($rootPath, $latestPath, $historyPath)) {
@@ -91,7 +91,7 @@ function Assert-RedditSourcePackage {
       }
     }
   }
-  $mentions = Get-TopicMentions -Path (Join-Path $repo $filesToStage[1])
+  $mentions = Get-TopicMentions -Path (Join-Path $Root $filesToStage[1])
   if ($mentions -ne $receipt.outputs.'reddit_temas_emergentes.csv'.mentions_total -or
       $mentions -lt 400 -or $mentions -lt [math]::Ceiling($BaselineMentions * 0.85)) {
     throw "Reddit coverage below 400 mentions or 85 percent of baseline"
@@ -99,86 +99,28 @@ function Assert-RedditSourcePackage {
 }
 
 function Invoke-SourcePublication {
-  param([Parameter(Mandatory = $true)]$Snapshot, [string]$ExpectedReceipt)
-  $publication = Join-Path ([IO.Path]::GetTempPath()) ("ttap-reddit-publication-" + [guid]::NewGuid().ToString("N"))
-  $head = ""
-  $failure = $null
-  $owned = @{}
-  foreach ($entry in $Snapshot.Entries) {
-    $owned[$entry.Target] = Get-PublicationOutputIdentity $entry.Target
-  }
+  param([Parameter(Mandatory = $true)][string]$Publication, [string]$ExpectedReceipt)
   try {
     Assert-PreparedMainSha
-    git diff --cached --quiet
-    if ($LASTEXITCODE -ne 0) { throw "Producer index changed after extraction; preserve it for inspection" }
+    Assert-CleanWorktree
     if (@(git for-each-ref "refs/heads/$branch").Count -gt 0 -or $LASTEXITCODE -ne 0) {
       throw "Local Sunday publication branch already exists; preserve it for inspection"
     }
-    Run-Step "git worktree add" @("git", "worktree", "add", "--detach", "--", $publication, $PreparedMainSha) | Out-Host
-    try {
-      foreach ($file in $filesToStage) {
-        $source = Join-Path $repo $file
-        $destination = Join-Path $publication $file
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
-        Copy-Item -LiteralPath $source -Destination $destination -Force
-      }
-      Run-Step "git add target files" (@("git", "-C", $publication, "add", "--") + $filesToStage) | Out-Host
-      $admittedIndex = Assert-LocalRedditAdmission -Index -Root $publication -ExpectedReceipt $ExpectedReceipt
-      Run-Step "git commit" @("git", "-C", $publication, "commit", "-m", "chore(data): refresh reddit source package $utcDate") | Out-Host
-      Assert-LocalRedditAdmission -Root $publication -ExpectedIndex $admittedIndex -ExpectedReceipt $ExpectedReceipt | Out-Null
-      $head = (git -C $publication rev-parse HEAD).Trim()
-      if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw "Cannot resolve publication commit" }
-      Run-Step "retain publication commit" @("git", "update-ref", "refs/heads/$branch", $head, ("0" * 40))
-    }
-    catch {
-      Write-Host "Publication worktree retained for inspection: $publication"
-      throw
-    }
-    Run-Step "remove owned publication worktree" @("git", "worktree", "remove", "--", $publication) | Out-Host
-  }
-  catch {
-    $failure = $_
-  }
-  $restoreStage = "prepared-main"
-  try {
-    Assert-PreparedMainSha
-    $restoreStage = "owned-output-identity"
-    foreach ($entry in $Snapshot.Entries) {
-      if ((Get-PublicationOutputIdentity $entry.Target) -ne $owned[$entry.Target]) {
-        throw "Output changed during staging; refusing to overwrite it"
-      }
-      if ($entry.Existed -and (Get-PublicationOutputIdentity $entry.Backup) -eq "absent") {
-        throw "Required snapshot backup is missing"
-      }
-    }
-    $restoreStage = "restore-files"
-    Restore-RedditOutputSnapshotPaths -Snapshot $Snapshot -RelativePaths ($filesToStage + $ignoredOutputs)
-    $restoreStage = "restored-byte-identity"
-    foreach ($entry in $Snapshot.Entries) {
-      $expected = if ($entry.Existed) { Get-PublicationOutputIdentity $entry.Backup } else { "absent" }
-      if ((Get-PublicationOutputIdentity $entry.Target) -ne $expected) { throw "Restored bytes differ" }
-    }
-  }
-  catch {
-    Write-Host "REDDIT_SOURCE_PUBLICATION_FAILED=1"
-    Write-Host "REDDIT_SOURCE_LOCAL_FILE_RESTORE_FAILED=1"
-    throw "Producer restoration not verified at $restoreStage ($($_.Exception.GetType().Name)); no remote write. Preserve snapshot $($Snapshot.BackupRoot) and branch $branch."
-  }
-  Write-Host "REDDIT_SOURCE_LOCAL_FILES_RESTORED=1"
-  try {
+    Run-Step "git add target files" (@("git", "-C", $Publication, "add", "--") + $filesToStage) | Out-Host
+    $admittedIndex = Assert-LocalRedditAdmission -Index -Root $Publication -ExpectedReceipt $ExpectedReceipt
+    Run-Step "git commit" @("git", "-C", $Publication, "commit", "-m", "chore(data): refresh reddit source package $utcDate") | Out-Host
+    Assert-LocalRedditAdmission -Root $Publication -ExpectedIndex $admittedIndex -ExpectedReceipt $ExpectedReceipt | Out-Null
+    $head = (git -C $Publication rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw "Cannot resolve publication commit" }
     Assert-CleanWorktree
+    Run-Step "retain publication commit" @("git", "update-ref", "refs/heads/$branch", $head, ("0" * 40))
+    Run-Step "remove owned publication worktree" @("git", "worktree", "remove", "--", $Publication) | Out-Host
+    Assert-CleanWorktree
+    return Invoke-PublicationCheck -Head $head
   }
   catch {
     Write-Host "REDDIT_SOURCE_PUBLICATION_FAILED=1"
-    throw "Producer main not verified at clean-main ($($_.Exception.GetType().Name)); no remote write. Preserve snapshot $($Snapshot.BackupRoot) and branch $branch."
-  }
-  try {
-    Remove-RedditOutputSnapshot -Snapshot $Snapshot
-    if ($null -ne $failure) { throw $failure }
-    Invoke-PublicationCheck -Head $head
-  }
-  catch {
-    Write-Host "REDDIT_SOURCE_PUBLICATION_FAILED=1"
+    Write-Host "Preserve publication worktree and Git state for inspection: $Publication"
     throw
   }
 }
@@ -256,7 +198,8 @@ if (@(git for-each-ref "refs/heads/$branch").Count -gt 0 -or $LASTEXITCODE -ne 0
   throw "An unrecorded publication commit is retained for this window; inspect it before retrying"
 }
 $baselineMentions = Get-TopicMentions -Path (Join-Path $repo $filesToStage[1])
-$outputSnapshot = New-RedditOutputSnapshot -ProjectRoot $repo -RelativePaths ($filesToStage + $ignoredOutputs)
+$publication = Join-Path ([IO.Path]::GetTempPath()) ("ttap-reddit-publication-" + [guid]::NewGuid().ToString("N"))
+Run-Step "git worktree add" @("git", "worktree", "add", "--detach", "--", $publication, $PreparedMainSha) | Out-Host
 $env:ETL_REFERENCE_DATE_UTC = $utcDate
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:DATA_WRITE_LEGACY_CSV = "1"
@@ -273,24 +216,20 @@ $env:REDDIT_RSS_429_BACKOFF_SECONDS = "60"
 $env:REDDIT_RSS_MAX_ATTEMPTS = "2"
 
 try {
-  Run-Step "reddit source extraction" @($py, "backend\reddit_etl.py", "--source-package")
-  Assert-RedditSourcePackage -BaselineMentions $baselineMentions
-  $sourceReceipt = Assert-LocalRedditAdmission -Worktree
+  # Load the original environment without copying it; imported project code comes from the isolated tree.
+  $bootstrap = "import runpy,sys; from pathlib import Path; from dotenv import load_dotenv; source=Path(sys.argv[1]); tree=Path(sys.argv[2]); load_dotenv(source / '.env'); script=tree / 'backend' / 'reddit_etl.py'; sys.path.insert(0,str(script.parent)); sys.argv=[str(script),'--source-package']; runpy.run_path(str(script),run_name='__main__')"
+  Push-Location $publication
+  try { Run-Step "reddit source extraction" @($py, "-B", "-c", $bootstrap, $repo, $publication) }
+  finally { Pop-Location }
+  Assert-RedditSourcePackage -BaselineMentions $baselineMentions -Root $publication
+  $sourceReceipt = Assert-LocalRedditAdmission -Worktree -Root $publication
+  Assert-CleanWorktree
 }
 catch {
-  $failure = $_
-  Write-Output "REDDIT_SOURCE_PACKAGE_FAILED_ROLLBACK=1"
-  Assert-PreparedMainSha
-  foreach ($entry in $outputSnapshot.Entries) {
-    Get-PublicationOutputIdentity $entry.Target | Out-Null
-    if ($entry.Existed -and (Get-PublicationOutputIdentity $entry.Backup) -eq "absent") {
-      throw "Required snapshot backup is missing; preserving evidence"
-    }
-  }
-  Restore-RedditOutputSnapshot -Snapshot $outputSnapshot
-  Assert-CleanWorktree
-  throw $failure
+  Write-Host "REDDIT_SOURCE_PUBLICATION_FAILED=1"
+  Write-Host "Preserve isolated extraction worktree for inspection: $publication"
+  throw
 }
 
-$prUrl = Invoke-SourcePublication -Snapshot $outputSnapshot -ExpectedReceipt $sourceReceipt
+$prUrl = Invoke-SourcePublication -Publication $publication -ExpectedReceipt $sourceReceipt
 Write-Output "PR_URL=$prUrl"

@@ -142,26 +142,25 @@ if (Test-Path -LiteralPath $snapshot.BackupRoot) {
     assert not created.exists()
 
 
-def test_source_validation_failure_rolls_back_before_any_publication_step():
+def test_source_validation_failure_preserves_isolated_outputs_before_publication():
     runner = RUNNER_PATH.read_text(encoding="utf-8")
 
     runtime = runner.index("Set-Location $repo")
-    snapshot = runner.index("New-RedditOutputSnapshot", runtime)
+    isolation = runner.index('Run-Step "git worktree add"', runtime)
     integrity = runner.index("Assert-RedditSourcePackage -BaselineMentions", runtime)
-    rollback = runner.index("Restore-RedditOutputSnapshot", integrity)
-    publication = runner.index("Invoke-SourcePublication -Snapshot $outputSnapshot", rollback)
-    branch = runner.index('Run-Step "git worktree add"')
+    publication = runner.index("Invoke-SourcePublication -Publication $publication", integrity)
     commit = runner.index('Run-Step "git commit"')
-    restore = runner.index("Restore-RedditOutputSnapshotPaths", commit)
-    publish = runner.index("Invoke-PublicationCheck -Head", restore)
+    clean = runner.index("Assert-CleanWorktree", commit)
+    publish = runner.index("Invoke-PublicationCheck -Head", clean)
 
-    assert snapshot < integrity < rollback < publication
-    assert branch < commit < restore < publish
+    assert isolation < integrity < publication
+    assert commit < clean < publish
+    assert "Restore-RedditOutputSnapshot" not in runner
     assert "git clean" not in runner
     assert "git reset --" not in runner
     assert 'git checkout --' not in runner
     preflight = runner.index("Assert-CleanWorktree", runtime)
-    assert preflight < snapshot < integrity
+    assert preflight < isolation < integrity
 
 
 def test_final_manifest_uses_restored_canonical_bridge_metadata(tmp_path):
@@ -261,27 +260,24 @@ def test_prepublication_failure_executes_rollback_without_publication(tmp_path):
 
     runner = RUNNER_PATH.read_text(encoding="utf-8")
     preamble = runner[: runner.index("Set-Location $repo")]
-    prepublication_start = runner.index("try {", runner.index("$outputSnapshot ="))
-    prepublication_end = runner.index("\n$prUrl = Invoke-SourcePublication -Snapshot $outputSnapshot")
+    prepublication_start = runner.index("try {\n  # Load the original environment")
+    prepublication_end = runner.index("\n$prUrl = Invoke-SourcePublication -Publication $publication")
     harness = automation / "prepublication_fixture.ps1"
     harness.write_text(
         preamble
         + r'''
 Set-Location $repo
 $PreparedMainSha = (git rev-parse HEAD).Trim()
-$outputSnapshot = New-RedditOutputSnapshot -ProjectRoot $repo -RelativePaths @(
-  "datos/reddit_temas_emergentes.csv",
-  "datos/source_packages/reddit/receipt.json",
-  "datos/latest/reddit_temas_emergentes.csv",
-  "logs/etl_fixture.log"
-)
+$publication = $env:FIXTURE_PUBLICATION
+New-Item -ItemType Directory -Force -Path $publication | Out-Null
 $ignoredOutputs = @("datos/latest/reddit_temas_emergentes.csv")
 function Run-Step {
   param([string]$Label, [string[]]$Command)
-  Set-Content -LiteralPath (Join-Path $repo "datos/reddit_temas_emergentes.csv") -Value "bad" -NoNewline
-  Set-Content -LiteralPath (Join-Path $repo "datos/latest/reddit_temas_emergentes.csv") -Value "bad" -NoNewline
-  Set-Content -LiteralPath (Join-Path $repo "logs/etl_fixture.log") -Value "bad" -NoNewline
-  $receipt = Join-Path $repo "datos/source_packages/reddit/receipt.json"
+  $data = Join-Path $publication "datos/latest"
+  New-Item -ItemType Directory -Force -Path $data | Out-Null
+  Set-Content -LiteralPath (Join-Path $publication "datos/reddit_temas_emergentes.csv") -Value "bad" -NoNewline
+  Set-Content -LiteralPath (Join-Path $publication "datos/latest/reddit_temas_emergentes.csv") -Value "bad" -NoNewline
+  $receipt = Join-Path $publication "datos/source_packages/reddit/receipt.json"
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $receipt) | Out-Null
   Set-Content -LiteralPath $receipt -Value "bad" -NoNewline
 }
@@ -302,6 +298,7 @@ function Assert-CleanWorktree {}
 
     result = subprocess.run(
         [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(harness)],
+        env=dict(os.environ, FIXTURE_PUBLICATION=str(tmp_path.parent / (tmp_path.name + "-isolated"))),
         capture_output=True,
         text=True,
         check=False,
@@ -313,6 +310,7 @@ function Assert-CleanWorktree {}
     assert ignored.read_bytes() == b"ignored-before"
     assert log.read_bytes() == b"log-before"
     assert not created.exists()
+    assert (tmp_path.parent / (tmp_path.name + "-isolated") / "datos/reddit_temas_emergentes.csv").read_text() == "bad"
     assert not (tmp_path / "publication-reached.txt").exists()
     subprocess.run(["git", "-C", str(tmp_path), "diff", "--quiet"], check=True)
 

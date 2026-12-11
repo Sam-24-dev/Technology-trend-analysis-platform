@@ -147,6 +147,25 @@ def before_write(root, pending, prepared):
     verify_package(root, pending, utc_now())
 
 
+def run_write(root, pending, operation, *args):
+    marker = root / "automation" / "state" / f"{pending['branch']}.inflight"
+    try:
+        with marker.open("x", encoding="utf-8") as stream:
+            json.dump({**pending, "operation": operation}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError as exc:
+        raise ValueError("Publication in-flight marker exists; process termination is UNKNOWN. Inspect the process, branch and PR before recovery") from exc
+    try:
+        result = run_remote(root, pending["window"], *args)
+    except ObservationUnavailable:
+        # run_remote only classifies an uncertain response after process cleanup succeeded.
+        marker.unlink()
+        raise
+    marker.unlink()
+    return result
+
+
 def reconcile(root, pending, prepared):
     key, branch, base, head = (pending[k] for k in ("window", "branch", "base", "head"))
     sent = False
@@ -171,13 +190,13 @@ def reconcile(root, pending, prepared):
                 raise ValueError("Remote main differs from the admitted base; retain commit")
             before_write(root, pending, prepared)
             if tip is None:
-                run_remote(root, key, "git", "-c", "remote.origin.mirror=false", "push",
+                run_write(root, pending, "push", "git", "-c", "remote.origin.mirror=false", "push",
                            "--no-follow-tags", "--recurse-submodules=no",
                            f"--force-with-lease=refs/heads/{branch}:",
                            "origin", f"{head}:refs/heads/{branch}")
             else:
                 sent = True
-                run_remote(root, key, "gh", "api", "--hostname", "github.com", "--method", "POST",
+                run_write(root, pending, "create_pr", "gh", "api", "--hostname", "github.com", "--method", "POST",
                            f"repos/{REPOSITORY}/pulls", "-f", f"head={branch}", "-f", "base=main",
                            "-f", f"title=chore(data): refresh reddit source package {window(key)[0].date()}",
                            "-f", f"body=Verified Reddit source package commit: {head}. Manual review and merge.")
@@ -199,16 +218,19 @@ def run(root, key, prepared, head=None):
     branch = branch_for(key)
     path = root / "automation" / "state" / f"{branch}.json"
     temporary = path.with_suffix(".tmp")
-    for candidate in (path.parent.parent, path.parent, path, temporary):
+    marker = path.with_suffix(".inflight")
+    for candidate in (path.parent.parent, path.parent, path, temporary, marker):
         try:
             info = candidate.lstat()
         except FileNotFoundError:
             continue
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("Publication state cannot use a link or reparse point")
-        if (candidate in (path, temporary) and not stat.S_ISREG(info.st_mode)
-                or candidate not in (path, temporary) and not stat.S_ISDIR(info.st_mode)):
+        if (candidate in (path, temporary, marker) and not stat.S_ISREG(info.st_mode)
+                or candidate not in (path, temporary, marker) and not stat.S_ISDIR(info.st_mode)):
             raise ValueError("Unexpected publication state file type")
+    if marker.exists():
+        raise ValueError("Publication in-flight marker exists; process termination is UNKNOWN. Inspect the process, branch and PR before recovery")
     if temporary.exists():
         raise ValueError("Publication record was interrupted; preserve it and inspect before retrying")
     if head is not None:

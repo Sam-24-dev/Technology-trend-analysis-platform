@@ -175,12 +175,14 @@ def test_strict_rss_target_with_no_usable_feed_fails_closed(monkeypatch):
 
 def test_sunday_runner_stages_only_source_package_after_coverage_and_validation():
     runner = RUNNER.read_text(encoding="utf-8")
-    assert '"backend\\reddit_etl.py", "--source-package"' in runner
+    assert "runpy.run_path" in runner and "'--source-package'" in runner
     assert '"datos/source_packages/reddit/receipt.json"' in runner
     assert '"datos/reddit_sentimiento_frameworks.csv"' in runner
     assert '"datos/reddit_temas_emergentes.csv"' in runner
     assert "0.85" in runner
-    assert runner.index("Assert-RedditSourcePackage") < runner.index('Run-Step "git worktree add"')
+    runtime = runner[runner.index("Set-Location $repo"):]
+    assert runtime.index('Run-Step "git worktree add"') < runtime.index('Run-Step "reddit source extraction"')
+    assert runtime.index('Run-Step "reddit source extraction"') < runtime.index('Assert-RedditSourcePackage -BaselineMentions')
     assert "trend_score" not in runner
     assert "sync_assets" not in runner
     assert "frontend\\assets" not in runner
@@ -311,20 +313,19 @@ def test_real_local_git_publication_isolates_main(tmp_path, failure):
         + r'''
 $branch = "reddit-source-fixture"
 $ignoredOutputs = @("datos/latest/reddit_temas_emergentes.csv")
-$outputSnapshot = New-RedditOutputSnapshot -ProjectRoot $repo -RelativePaths @(
-  "datos/reddit_sentimiento_frameworks.csv",
-  "datos/reddit_temas_emergentes.csv",
-  "datos/source_packages/reddit/receipt.json",
-  "datos/latest/reddit_temas_emergentes.csv"
-)
-Write-Host "SNAPSHOT_ROOT=$($outputSnapshot.BackupRoot)"
-Copy-Item -LiteralPath "__PACKAGE__/datos/reddit_sentimiento_frameworks.csv" -Destination (Join-Path $repo "datos/reddit_sentimiento_frameworks.csv")
-Copy-Item -LiteralPath "__PACKAGE__/datos/reddit_temas_emergentes.csv" -Destination (Join-Path $repo "datos/reddit_temas_emergentes.csv")
-$latest = Join-Path $repo "datos/latest/reddit_temas_emergentes.csv"
+Set-Location $repo
+$PreparedMainSha = (git rev-parse HEAD).Trim()
+$py = "__PYTHON__"
+$publication = "__PUBLICATION__"
+git worktree add --detach -- $publication $PreparedMainSha | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "fixture worktree creation failed" }
+Copy-Item -LiteralPath "__PACKAGE__/datos/reddit_sentimiento_frameworks.csv" -Destination (Join-Path $publication "datos/reddit_sentimiento_frameworks.csv")
+Copy-Item -LiteralPath "__PACKAGE__/datos/reddit_temas_emergentes.csv" -Destination (Join-Path $publication "datos/reddit_temas_emergentes.csv")
+$latest = Join-Path $publication "datos/latest/reddit_temas_emergentes.csv"
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $latest) | Out-Null
 Set-Content -LiteralPath $latest -Value "ignored-new" -NoNewline
 if ("__FAILURE__" -ne "add") {
-  $receipt = Join-Path $repo "datos/source_packages/reddit/receipt.json"
+  $receipt = Join-Path $publication "datos/source_packages/reddit/receipt.json"
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $receipt) | Out-Null
   Copy-Item -LiteralPath "__PACKAGE__/datos/source_packages/reddit/receipt.json" -Destination $receipt
 }
@@ -342,21 +343,19 @@ function Invoke-PublicationCheck {
   if ("__FAILURE__" -eq "pr") { throw "fixture PR failure" }
   return "https://example.invalid/pr"
 }
-Set-Location $repo
-$PreparedMainSha = (git rev-parse HEAD).Trim()
-$py = "__PYTHON__"
 if ("__FAILURE__" -eq "add") { $sourceReceipt = ('a' * 64) }
-else { $sourceReceipt = Assert-LocalRedditAdmission -Worktree }
+else { $sourceReceipt = Assert-LocalRedditAdmission -Worktree -Root $publication }
 if ("__FAILURE__" -eq "coherent") {
-  Copy-Item -LiteralPath "__REPLACEMENT__/datos/reddit_temas_emergentes.csv" -Destination (Join-Path $repo "datos/reddit_temas_emergentes.csv")
-  Copy-Item -LiteralPath "__REPLACEMENT__/datos/source_packages/reddit/receipt.json" -Destination (Join-Path $repo "datos/source_packages/reddit/receipt.json")
+  Copy-Item -LiteralPath "__REPLACEMENT__/datos/reddit_temas_emergentes.csv" -Destination (Join-Path $publication "datos/reddit_temas_emergentes.csv")
+  Copy-Item -LiteralPath "__REPLACEMENT__/datos/source_packages/reddit/receipt.json" -Destination (Join-Path $publication "datos/source_packages/reddit/receipt.json")
 }
 if ("__FAILURE__" -eq "restore") {
-  Remove-Item -LiteralPath $outputSnapshot.Entries[0].Backup
+  Set-Content -LiteralPath (Join-Path $repo "datos/reddit_temas_emergentes.csv") -Value "foreign edit" -NoNewline
 }
-Invoke-SourcePublication -Snapshot $outputSnapshot -ExpectedReceipt $sourceReceipt
+Invoke-SourcePublication -Publication $publication -ExpectedReceipt $sourceReceipt
 '''.replace("__FAILURE__", failure).replace("__PACKAGE__", package.as_posix())
-        .replace("__PYTHON__", os.sys.executable).replace("__REPLACEMENT__", replacement.as_posix()),
+        .replace("__PYTHON__", os.sys.executable).replace("__REPLACEMENT__", replacement.as_posix())
+        .replace("__PUBLICATION__", (tmp_path / "publication").as_posix()),
         encoding="utf-8",
     )
     result = subprocess.run(
@@ -365,7 +364,6 @@ Invoke-SourcePublication -Snapshot $outputSnapshot -ExpectedReceipt $sourceRecei
     )
     if failure == "success":
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "REDDIT_SOURCE_LOCAL_FILES_RESTORED=1" in result.stdout
         assert not git("status", "--porcelain").stdout
         assert git("branch", "--show-current").stdout.strip() == "main"
         assert subprocess.run(["git", "--git-dir", str(remote), "show-ref", "--verify", "--quiet", "refs/heads/reddit-source-fixture"]).returncode == 0
@@ -396,32 +394,25 @@ Invoke-SourcePublication -Snapshot $outputSnapshot -ExpectedReceipt $sourceRecei
     assert git("rev-parse", "HEAD").stdout.strip() == baseline
     assert git("ls-remote", "origin", "refs/heads/main").stdout.split()[0] == baseline
     if failure == "restore":
-        assert "Producer restoration not verified" in result.stderr
-        assert "REDDIT_SOURCE_LOCAL_FILE_RESTORE_FAILED=1" in result.stdout
-        assert "REDDIT_SOURCE_LOCAL_FILES_RESTORED=1" not in result.stdout
-        assert topics.read_bytes() == (package / gate.PATHS[1]).read_bytes()
-        assert receipt.exists()
+        assert "Pre-existing changes" in result.stderr
+        assert topics.read_bytes() == b"foreign edit"
+        assert (tmp_path / "publication").is_dir()
     else:
-        assert "REDDIT_SOURCE_LOCAL_FILES_RESTORED=1" in result.stdout
         assert sentiment.read_bytes() == sentiment_before
         assert topics.read_bytes() == b"tema,menciones\nPython,900\n"
         assert not receipt.exists() and not ignored.exists()
         assert not git("diff", "--name-only").stdout
-        assert "REDDIT_SOURCE_LOCAL_FILE_RESTORE_FAILED=1" not in result.stdout
     if failure == "index":
-        assert "Producer main not verified at clean-main" in result.stderr
+        assert "Pre-existing changes" in result.stderr
         assert git("status", "--porcelain").stdout.splitlines() == ["A  extra.txt"]
         assert git("show", ":extra.txt").stdout == "extra"
-        snapshot = Path(next(line.split("=", 1)[1] for line in result.stdout.splitlines()
-                             if line.startswith("SNAPSHOT_ROOT=")))
-        assert (snapshot / "0000.bin").read_bytes() == sentiment_before
-        assert (snapshot / "0001.bin").read_bytes() == topics.read_bytes()
+        assert (tmp_path / "publication").is_dir()
     remote_branch = git("ls-remote", "origin", "refs/heads/reddit-source-fixture").stdout
     assert "REDDIT_SOURCE_PUBLICATION_FAILED=1" in result.stdout
     assert bool(remote_branch) is (failure == "pr")
     assert ("ACCEPTED_COMMIT=" in result.stdout) is (failure in {"pr", "push"})
-    if failure in {"pr", "push", "restore"}:
+    if failure in {"pr", "push"}:
         retained = git("rev-parse", "refs/heads/reddit-source-fixture").stdout.strip()
         assert gate.admit(repo, baseline, retained)["eligibility"] == "pass"
-    if failure in {"hook", "hook_index", "hook_package", "index", "coherent", "add", "commit"}:
+    if failure in {"hook", "hook_index", "hook_package", "index", "coherent", "add", "commit", "restore"}:
         assert not git("for-each-ref", "refs/heads/reddit-source-fixture").stdout

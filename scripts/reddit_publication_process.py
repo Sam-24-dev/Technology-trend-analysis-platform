@@ -55,16 +55,19 @@ def checked(result):
 
 
 def stop_job(api, job):
-    checked(api.TerminateJobObject(job, 124))
-    stop = time.monotonic() + 5
-    while True:
-        state = Accounting()
-        checked(api.QueryInformationJobObject(job, 1, ctypes.byref(state), ctypes.sizeof(state), None))
-        if state.active == 0:
-            return
-        if time.monotonic() >= stop:
-            raise RuntimeError("Owned publication process termination is UNKNOWN; do not retry")
-        time.sleep(0.01)
+    try:
+        checked(api.TerminateJobObject(job, 124))
+        stop = time.monotonic() + 5
+        while True:
+            state = Accounting()
+            checked(api.QueryInformationJobObject(job, 1, ctypes.byref(state), ctypes.sizeof(state), None))
+            if state.active == 0:
+                return
+            if time.monotonic() >= stop:
+                raise RuntimeError("Owned publication process termination is UNKNOWN; do not retry")
+            time.sleep(0.01)
+    except OSError as exc:
+        raise RuntimeError("Owned publication process termination is UNKNOWN; do not retry") from exc
 
 
 def create_suspended(args, cwd, env, streams):
@@ -131,7 +134,11 @@ def run_command(args, *, cwd, timeout, env):
                     _winapi.TerminateProcess(process, 124)
                 except OSError as exc:
                     raise RuntimeError("Suspended publication process termination is UNKNOWN; do not retry") from exc
-            if _winapi.WaitForSingleObject(process, 5000) != _winapi.WAIT_OBJECT_0:
+            try:
+                finished = _winapi.WaitForSingleObject(process, 5000)
+            except OSError as exc:
+                raise RuntimeError("Owned publication process termination is UNKNOWN; do not retry") from exc
+            if finished != _winapi.WAIT_OBJECT_0:
                 raise RuntimeError("Owned publication process termination is UNKNOWN; do not retry")
         out.seek(0)
         err.seek(0)

@@ -16,6 +16,57 @@ from scripts import reddit_publication_process as process
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows process job required")
 
 
+@pytest.mark.parametrize("failure", ["terminate", "query"])
+def test_unverified_tree_termination_is_fatal_to_remote_reconciliation(tmp_path, monkeypatch, failure):
+    calls = []
+
+    class JobAPI:
+        def TerminateJobObject(self, _job, _code):
+            calls.append("terminate")
+            if failure == "terminate":
+                ctypes.set_last_error(5)
+                return False
+            return True
+
+        def QueryInformationJobObject(self, *_args):
+            calls.append("query")
+            ctypes.set_last_error(5)
+            return False
+
+    def operation(*_args, **_kwargs):
+        process.stop_job(JobAPI(), 1)
+
+    start, _ = publisher.window("2026-12-06")
+    monkeypatch.setattr(publisher, "utc_now", lambda: start + timedelta(minutes=5))
+    monkeypatch.setattr(publisher, "run_command", operation)
+    with pytest.raises(RuntimeError, match="termination is UNKNOWN"):
+        publisher.run_remote(tmp_path, "2026-12-06", "git", "push")
+    assert calls == (["terminate"] if failure == "terminate" else ["terminate", "query"])
+
+
+@pytest.mark.parametrize("failure", ["error", "not_signaled"])
+def test_unverified_cleanup_wait_is_fatal(tmp_path, monkeypatch, failure):
+    import _winapi
+
+    original = _winapi.WaitForSingleObject
+    calls = []
+
+    def wait(handle, timeout):
+        calls.append(timeout)
+        if len(calls) == 2:
+            if failure == "error":
+                raise OSError("fixture wait failed")
+            return _winapi.WAIT_TIMEOUT
+        return original(handle, timeout)
+
+    monkeypatch.setattr(_winapi, "WaitForSingleObject", wait)
+    start, _ = publisher.window("2026-12-06")
+    monkeypatch.setattr(publisher, "utc_now", lambda: start + timedelta(minutes=5))
+    with pytest.raises(RuntimeError, match="termination is UNKNOWN"):
+        publisher.run_remote(tmp_path, "2026-12-06", sys.executable, "-I", "-B", "-c", "pass")
+    assert len(calls) == 2 and calls[-1] == 5000
+
+
 def test_real_helper_timeout_stops_descendant(tmp_path, monkeypatch):
     child = tmp_path / "child.py"
     child.write_text(
