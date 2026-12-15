@@ -221,6 +221,14 @@ def test_guard_holds_mutex_and_preparation_failure_cannot_mark_success(tmp_path,
     marker.write_bytes(b"2026-10-04")
     name = "Global\\TTAP-preparation-" + uuid.uuid4().hex
     guard = (ROOT / "automation/run_reddit_baseline_guarded.ps1").read_text(encoding="utf-8")
+    # Test guard semantics using host policy, not the production policy override.
+    production_launch = (
+        '$commandLine = "powershell.exe -NoProfile -ExecutionPolicy Bypass '
+        '-File `"$mainScript`" -PreparedMainSha $preparedSha -WindowKey $windowKey 2>&1"'
+    )
+    assert guard.count(production_launch) == 1
+    guard = guard.replace(production_launch, production_launch.replace(" -ExecutionPolicy Bypass", ""), 1)
+
     guard = guard.replace("Global\\TechnologyTrend-RedditBaselineWeekly", name).replace(
         "$utcNow = (Get-Date).ToUniversalTime()",
         "$utcNow = [datetime]::Parse('2026-10-12T02:00:00Z').ToUniversalTime()")

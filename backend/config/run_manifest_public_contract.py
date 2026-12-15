@@ -15,6 +15,7 @@ from reddit_source_package import validate_reddit_source_package
 
 
 RUN_MANIFEST_PUBLIC_VERSION = "1.0.0"
+RUN_MANIFEST_RECOVERY_VERSION = "1.1.0"
 RUN_MANIFEST_PUBLIC_FILE_NAME = "run_manifest.json"
 
 QUALITY_GATE_STATUSES = {"pass", "pass_with_warnings", "fail"}
@@ -73,7 +74,9 @@ RUN_MANIFEST_PUBLIC_REQUIRED_FIELDS = (
     "so_languages_count",
 )
 
-RUN_MANIFEST_PUBLIC_ALLOWED_FIELDS = RUN_MANIFEST_PUBLIC_REQUIRED_FIELDS + ("notes",)
+RUN_MANIFEST_PUBLIC_ALLOWED_FIELDS = RUN_MANIFEST_PUBLIC_REQUIRED_FIELDS + (
+    "notes", "community_status", "historical_datasets", "trend_score_status",
+)
 RUN_MANIFEST_PUBLIC_DATASET_REQUIRED_FIELDS = (
     "dataset",
     "row_count",
@@ -356,6 +359,15 @@ def validate_public_run_manifest(run_manifest_public: Mapping[str, Any]) -> tupl
     if not isinstance(run_manifest_public, Mapping):
         return False, ["run manifest publico debe ser un objeto (dict/mapping)"]
 
+    recovery_fields = {"community_status", "historical_datasets", "trend_score_status"}
+    version = run_manifest_public.get("manifest_version")
+    recovery = isinstance(version, str) and version.strip() == RUN_MANIFEST_RECOVERY_VERSION
+    if recovery or recovery_fields.intersection(run_manifest_public):
+        from quality.community_recovery import validate_recovery_payload
+        recovery_errors = validate_recovery_payload(run_manifest_public)
+        if recovery_errors:
+            return False, recovery_errors
+
     for field in RUN_MANIFEST_PUBLIC_REQUIRED_FIELDS:
         if field not in run_manifest_public:
             errors.append(f"falta campo requerido '{field}'")
@@ -375,8 +387,8 @@ def validate_public_run_manifest(run_manifest_public: Mapping[str, Any]) -> tupl
             errors.append(f"'{field}' no es ISO-8601 valido con zona horaria")
 
     quality_gate_status = run_manifest_public.get("quality_gate_status")
-    if "quality_gate_status" in run_manifest_public and quality_gate_status not in QUALITY_GATE_STATUSES:
-        errors.append(f"'quality_gate_status' invalido: {quality_gate_status}")
+    if "quality_gate_status" in run_manifest_public and (not isinstance(quality_gate_status, str) or quality_gate_status not in QUALITY_GATE_STATUSES):
+        errors.append("'quality_gate_status' invalido")
 
     degraded_mode = run_manifest_public.get("degraded_mode")
     if "degraded_mode" in run_manifest_public and not isinstance(degraded_mode, bool):
@@ -401,11 +413,13 @@ def validate_public_run_manifest(run_manifest_public: Mapping[str, Any]) -> tupl
         else:
             if len(available_sources) > len(AVAILABLE_SOURCES):
                 errors.append("'available_sources' excede maximo permitido")
-            if len(set(available_sources)) != len(available_sources):
+            if any(not isinstance(source, str) for source in available_sources):
+                errors.append("Invalid source name type")
+            elif len(set(available_sources)) != len(available_sources):
                 errors.append("'available_sources' no permite duplicados")
             for source in available_sources:
                 if source not in AVAILABLE_SOURCES:
-                    errors.append(f"'available_sources' contiene valor invalido: {source}")
+                    errors.append("'available_sources' contiene valor invalido")
 
     dataset_summaries = run_manifest_public.get("dataset_summaries")
     if "dataset_summaries" in run_manifest_public:
@@ -438,8 +452,8 @@ def validate_public_run_manifest(run_manifest_public: Mapping[str, Any]) -> tupl
                         errors.append(f"dataset_summaries[{index}] 'row_count' no puede ser negativo")
 
                 quality_status = dataset_summary.get("quality_status")
-                if "quality_status" in dataset_summary and quality_status not in DATASET_QUALITY_STATUSES:
-                    errors.append(f"dataset_summaries[{index}] 'quality_status' invalido: {quality_status}")
+                if "quality_status" in dataset_summary and (not isinstance(quality_status, str) or quality_status not in DATASET_QUALITY_STATUSES):
+                    errors.append(f"dataset_summaries[{index}] 'quality_status' invalido")
 
                 updated_at_utc = dataset_summary.get("updated_at_utc")
                 if "updated_at_utc" in dataset_summary and not is_valid_iso_utc(updated_at_utc):
@@ -605,9 +619,14 @@ def build_public_run_manifest_from_internal(
 
 
 def build_public_run_manifest_from_filesystem(
-    project_root: Path, *, reddit_source_package_date_utc: str | None = None,
+    project_root: Path, *, reddit_source_package_date_utc: str | None = None, recovery=None,
 ) -> dict[str, Any]:
     """Construye el run manifest público de frontend desde salidas CSV generadas."""
+    if recovery is not None:
+        if reddit_source_package_date_utc is not None:
+            raise ValueError("Conflicting current and recovery contexts")
+        from quality.community_recovery import build_recovery_manifest
+        return build_recovery_manifest(project_root, **recovery)
     dataset_paths = _resolve_latest_dataset_paths(project_root)
     source_updated_at, canonical_row_counts, canonical_updated_at = _canonical_bridge_metadata(project_root)
     dataset_summaries, missing_metadata_sources = _build_dataset_summaries_from_filesystem(

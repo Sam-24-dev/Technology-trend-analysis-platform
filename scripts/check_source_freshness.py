@@ -5,108 +5,22 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
+# File, module and library entry points share the same backend implementation.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-DEFAULT_MAX_SOURCE_AGE_HOURS = 192
-REQUIRED_SOURCE_DATASETS = {
-    "github": (
-        "github_ai_repos_insights",
-        "github_commits_frameworks",
-        "github_commits_frameworks_monthly",
-        "github_correlacion",
-        "github_lenguajes",
-        "github_repos_2025",
-    ),
-    "stackoverflow": (
-        "so_volumen_preguntas",
-        "so_tasa_aceptacion",
-        "so_tendencias_mensuales",
-    ),
-    "reddit": (
-        "reddit_sentimiento_frameworks",
-        "reddit_temas_emergentes",
-        "interseccion_github_reddit",
-    ),
-}
-
-FINAL_REDDIT_BRIDGES = {
-    "reddit_sentimiento_frameworks": ("reddit_sentimiento_public.json", "source_updated_at_utc"),
-    "reddit_temas_emergentes": ("reddit_temas_history.json", "generated_at_utc"),
-    "interseccion_github_reddit": ("reddit_interseccion_history.json", "generated_at_utc"),
-}
-
-
-def _parse_utc_timestamp(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value.endswith("Z"):
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
-    except ValueError:
-        return None
-
-
-def _oldest_required_timestamp(
-    dataset_summaries: object,
-    required_datasets: tuple[str, ...],
-) -> tuple[str, datetime] | None:
-    if not isinstance(dataset_summaries, list):
-        return None
-
-    summaries = {
-        str(summary.get("dataset")): summary
-        for summary in dataset_summaries
-        if isinstance(summary, dict)
-    }
-    timestamps: list[tuple[str, datetime]] = []
-    for dataset in required_datasets:
-        summary = summaries.get(dataset)
-        timestamp = _parse_utc_timestamp(summary.get("updated_at_utc")) if summary else None
-        if timestamp is None:
-            return None
-        timestamps.append((str(summary["updated_at_utc"]), timestamp))
-
-    return min(timestamps, key=lambda item: item[1])
-
-
-def _source_error(
-    dataset_summaries: object,
-    source: str,
-    required_datasets: tuple[str, ...],
-    reference_at: datetime,
-) -> str | None:
-    if not isinstance(dataset_summaries, list):
-        return f"Source freshness unavailable: {source} has no canonical dataset summaries"
-
-    seen_datasets: set[str] = set()
-    required_names = set(required_datasets)
-    for summary in dataset_summaries:
-        if not isinstance(summary, dict):
-            continue
-        dataset = str(summary.get("dataset"))
-        if dataset not in required_names:
-            continue
-        if dataset in seen_datasets:
-            return f"Source freshness invalid: {source} has duplicate required dataset {dataset}"
-        seen_datasets.add(dataset)
-
-    summaries = {
-        str(summary.get("dataset")): summary
-        for summary in dataset_summaries
-        if isinstance(summary, dict)
-    }
-    for dataset in required_datasets:
-        summary = summaries.get(dataset)
-        if summary is None:
-            return f"Source freshness unavailable: {source} is missing required dataset {dataset}"
-        timestamp = _parse_utc_timestamp(summary.get("updated_at_utc"))
-        if timestamp is None:
-            return f"Source freshness unavailable: {source} has invalid updated_at_utc for {dataset}"
-        if timestamp > reference_at:
-            return f"Source freshness invalid: {source} has future updated_at_utc for {dataset}"
-    return None
-
+from quality.source_freshness import (  # noqa: E402
+    DEFAULT_MAX_SOURCE_AGE_HOURS,
+    FINAL_REDDIT_BRIDGES,
+    REQUIRED_SOURCE_DATASETS,
+    _oldest_required_timestamp,
+    _parse_utc_timestamp,
+    _source_error,
+    check_recovery_core_freshness as check_recovery_core_freshness,
+    parse_recovery_utc as parse_recovery_utc,
+    recovery_execution_time as recovery_execution_time,
+)
 
 def _final_reddit_lineage_error(project_root: Path, dataset_summaries: object, package=None) -> str | None:
     if not isinstance(dataset_summaries, list):
@@ -143,6 +57,12 @@ def _final_reddit_lineage_error(project_root: Path, dataset_summaries: object, p
         if timestamp is None or summary is None or summary.get("updated_at_utc") != bridge.get(timestamp_field):
             return f"Source freshness invalid: final canonical timestamp mismatch: reddit {dataset}"
     return None
+
+
+
+
+
+
 
 
 def check_source_freshness(

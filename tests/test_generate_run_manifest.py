@@ -1,10 +1,116 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
 
 from generate_run_manifest import generate_manifest_from_final_bridges, generate_manifest_public
+from quality.source_freshness import REQUIRED_SOURCE_DATASETS
+
+
+BACKEND_ONLY_CHECK = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from config.run_manifest_public_contract import validate_public_run_manifest
+assert 'scripts' not in sys.modules
+payload = json.load(sys.stdin)
+print(json.dumps(validate_public_run_manifest(payload)))
+if payload['manifest_version'] == '1.0.0':
+    assert 'quality.community_recovery' not in sys.modules
+assert 'scripts' not in sys.modules
+"""
+
+
+@pytest.fixture
+def backend_cli(tmp_path):
+    project = Path(__file__).resolve().parents[1]
+    shutil.copytree(project / "backend", tmp_path / "backend", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    return tmp_path
+
+
+def _child_environment():
+    return {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
+
+
+@pytest.mark.parametrize("mode", ["file", "module", "import"])
+def test_freshness_guard_entry_points(backend_cli, mode):
+    project = Path(__file__).resolve().parents[1]
+    script = backend_cli / "scripts/check_source_freshness.py"
+    script.parent.mkdir()
+    script.write_bytes((project / "scripts/check_source_freshness.py").read_bytes())
+    arguments = {
+        "file": ["-B", "scripts/check_source_freshness.py", "--help"],
+        "module": ["-B", "-S", "-m", "scripts.check_source_freshness", "--help"],
+        "import": ["-B", "-S", "-c", "import scripts.check_source_freshness"],
+    }[mode]
+    result = subprocess.run([sys.executable, *arguments],
+                            cwd=backend_cli, env=_child_environment(), capture_output=True,
+                            text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    if mode != "import":
+        assert "--max-source-age-hours" in result.stdout
+
+
+@pytest.mark.parametrize("state", ["legacy", "current", "historical", "unavailable"])
+def test_manifest_validation_with_only_backend_importable(backend_cli, state):
+    timestamp = "2026-12-14T00:00:00Z"
+    def summary(name):
+        return dict(dataset=name, row_count=1, quality_status="pass", updated_at_utc=timestamp)
+    core = [summary(name) for source in ("github", "stackoverflow") for name in REQUIRED_SOURCE_DATASETS[source]]
+    community = [summary(name) for name in REQUIRED_SOURCE_DATASETS["reddit"]]
+    payload = dict(
+        manifest_version="1.0.0" if state == "legacy" else "1.1.0",
+        generated_at_utc=timestamp, source_window_start_utc=timestamp, source_window_end_utc=timestamp,
+        quality_gate_status="pass" if state == "legacy" else "pass_with_warnings",
+        degraded_mode=state != "legacy", available_sources=["github", "stackoverflow"],
+        dataset_summaries=core, total_repos_extraidos=1, total_repos_clasificables=1, so_languages_count=1,
+    )
+    if state in ("legacy", "current"):
+        payload["available_sources"].append("reddit")
+        payload["dataset_summaries"].extend(community)
+    if state != "legacy":
+        payload.update(community_status=state, historical_datasets=community if state == "historical" else [],
+                       trend_score_status="blocked_recovery")
+    result = subprocess.run([
+        sys.executable, "-I", "-B", "-S", "-c", BACKEND_ONLY_CHECK, str(backend_cli / "backend"),
+    ], cwd=backend_cli, env=_child_environment(), input=json.dumps(payload),
+        capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [True, []]
+
+
+def test_direct_generator_matches_weekly_workflow_without_repository_imports(tmp_path, backend_cli):
+    """Only backend is importable; all inputs and outputs belong to this fixture."""
+    latest = tmp_path / "datos/latest"
+    assets = tmp_path / "frontend/assets/data"
+    latest.mkdir(parents=True)
+    assets.mkdir(parents=True)
+    for dataset in ("github_lenguajes", "so_volumen_preguntas", "reddit_sentimiento_frameworks"):
+        (latest / (dataset + ".csv")).write_text("value\n1\n", encoding="utf-8")
+    metadata = tmp_path / "datos/metadata"
+    metadata.mkdir(parents=True)
+    (metadata / "run_manifest.json").write_text(json.dumps({
+        "generated_at_utc": "2026-12-14T00:00:00Z", "datasets": [],
+    }), encoding="utf-8")
+    env = _child_environment()
+    env["USE_PUBLIC_RUN_MANIFEST"] = "1"
+    result = subprocess.run([
+        sys.executable, "-B", "backend/generate_run_manifest.py", "--project-root", ".",
+        "--require-metadata", "--from-final-bridges", "--output-dir", "frontend/assets/data",
+        "--output-dir", "datos/metadata/remote_assets",
+    ], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    first = (assets / "run_manifest.json").read_bytes()
+    assert first == (metadata / "remote_assets/run_manifest.json").read_bytes()
+    payload = json.loads(first)
+    assert payload["manifest_version"] == "1.0.0"
+    assert payload["available_sources"] == ["github", "stackoverflow", "reddit"]
+    assert payload["degraded_mode"] is False
+    assert payload["quality_gate_status"] == "pass"
 
 
 def test_generate_manifest_public_writes_output_with_filesystem_fallback(tmp_path):
