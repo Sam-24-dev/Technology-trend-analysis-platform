@@ -79,3 +79,29 @@ def evaluate_degradation_policy(
         "effective_weights": {},
         "reason": "insufficient_sources",
     }
+
+
+def evaluate_recovery_policy(
+    source_status: Mapping[str, bool], *, community_state: str,
+) -> dict[str, object]:
+    """Assess explicit availability only; callers must independently validate evidence.
+
+    This opt-in decision does not authorize publication or validate timestamps,
+    provenance, package contents, or historical intersections.
+    """
+    if set(source_status) != set(_REQUIRED_SOURCES) or any(
+        type(value) is not bool for value in source_status.values()
+    ):
+        raise ValueError("Invalid recovery source status")
+    if community_state not in ("current", "historical", "unavailable"):
+        raise ValueError("Invalid community state")
+    if source_status["reddit"] != (community_state == "current"):
+        raise ValueError("Contradictory community state")
+
+    eligible = source_status["github"] and source_status["stackoverflow"]
+    return {
+        "availability_eligible": eligible,
+        "community_state": community_state,
+        "v1_score_allowed": False,
+        "requires_evidence_validation": True,
+    }

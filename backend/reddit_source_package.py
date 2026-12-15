@@ -36,6 +36,16 @@ def producer_minimum_mentions(baseline):
 
 def validate_reddit_source_package(project_root, aggregate_date_utc, *, now=None, read_bytes=None):
     """Return verified provenance; never copy, select, or publish package files."""
+    return _validate_package(project_root, aggregate_date_utc, now=now, read_bytes=read_bytes, historical=False)
+
+
+def inspect_historical_reddit_source_package(project_root, source_date_utc, *, now=None, read_bytes=None):
+    """Check internal integrity only, not trusted origin or current eligibility."""
+    result = _validate_package(project_root, source_date_utc, now=now, read_bytes=read_bytes, historical=True)
+    return {**result, "classification": "historical_integrity_only"}
+
+
+def _validate_package(project_root, aggregate_date_utc, *, now, read_bytes, historical):
     root = Path(project_root) / "datos"
     receipt_path = root / "source_packages" / "reddit" / "receipt.json"
     read = read_bytes if read_bytes is not None else lambda path: path.read_bytes()
@@ -59,7 +69,7 @@ def validate_reddit_source_package(project_root, aggregate_date_utc, *, now=None
             and receipt["scope"] == list(REDDIT_SCOPE)
             and type(receipt["posts_count"]) is int and receipt["posts_count"] > 0
             and start <= finish <= current
-            and (current - finish).total_seconds() <= 192 * 3600
+            and (historical or (current - finish).total_seconds() <= 192 * 3600)
             and start.date().isoformat() == finish.date().isoformat() == reference_date == source_date == aggregate_date_utc
             and receipt["reference_date_utc"] == reference_date and receipt["source_date_utc"] == source_date
             and set(receipt["outputs"]) == set(SCHEMAS)
