@@ -35,6 +35,7 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
   GithubCorrelationHistoryModel? correlationHistory;
   List<CorrelacionModel> correlacion = [];
   bool isLoading = true;
+  int _loadGeneration = 0;
   bool isDegraded = false;
   String? degradedMessage;
   int _lenguajesTopN = 10;
@@ -67,6 +68,14 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
     super.initState();
     _downloadService = widget.downloadService ?? createDownloadService();
     _loadData();
+    ref.listenManual(githubDashboardProvider, (previous, next) {
+      if (next.isLoading) {
+        ++_loadGeneration;
+        setState(() => isLoading = true);
+      } else {
+        _loadData();
+      }
+    });
   }
 
   String? errorMessage;
@@ -85,9 +94,11 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
   }
 
   Future<void> _loadData() async {
+    final generation = ++_loadGeneration;
+    if (mounted) setState(() => isLoading = true);
     try {
       final state = await ref.read(githubDashboardProvider.future);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final GithubDashboardData? data = state.data;
       if (state.isError || data == null) {
         setState(() {
@@ -116,6 +127,7 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
         isLoading = false;
       });
     } catch (e, stackTrace) {
+      if (!mounted || generation != _loadGeneration) return;
       if (kDebugMode) {
         debugPrint('Error cargando datos: $e');
       }
@@ -497,11 +509,20 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
           children: const <Widget>[
             SkeletonLine(width: 160, height: 16),
             SizedBox(height: 16),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
             SizedBox(height: 12),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
             SizedBox(height: 12),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
           ],
         ),
       ),
@@ -556,18 +577,9 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
     if (variationMode) {
       return const ChartLegend(
         items: <ChartLegendItemData>[
-          ChartLegendItemData(
-            label: 'Crecimiento',
-            color: Color(0xFF10B981),
-          ),
-          ChartLegendItemData(
-            label: 'Caida',
-            color: Color(0xFFEF4444),
-          ),
-          ChartLegendItemData(
-            label: 'Sin cambio',
-            color: Color(0xFF94A3B8),
-          ),
+          ChartLegendItemData(label: 'Crecimiento', color: Color(0xFF10B981)),
+          ChartLegendItemData(label: 'Caida', color: Color(0xFFEF4444)),
+          ChartLegendItemData(label: 'Sin cambio', color: Color(0xFF94A3B8)),
         ],
       );
     }
@@ -585,18 +597,12 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
   Widget _buildCorrelationLegend() {
     return const ChartLegend(
       items: <ChartLegendItemData>[
-        ChartLegendItemData(
-          label: 'Sobre tendencia',
-          color: Color(0xFF059669),
-        ),
+        ChartLegendItemData(label: 'Sobre tendencia', color: Color(0xFF059669)),
         ChartLegendItemData(
           label: 'Cerca de tendencia',
           color: Color(0xFF4F46E5),
         ),
-        ChartLegendItemData(
-          label: 'Bajo tendencia',
-          color: Color(0xFFDC2626),
-        ),
+        ChartLegendItemData(label: 'Bajo tendencia', color: Color(0xFFDC2626)),
         ChartLegendItemData(
           label: 'Linea de tendencia',
           color: Color(0xFFEF4444),
@@ -607,16 +613,15 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
   }
 
   String _buildLanguageChartAltText() {
-    final String metric =
-        _lenguajesSort == _GithubLenguajesSort.porcentaje
+    final String metric = _lenguajesSort == _GithubLenguajesSort.porcentaje
         ? 'porcentaje de repos nuevos'
         : 'repos nuevos';
-    final String order =
-        _lenguajesSort == _GithubLenguajesSort.porcentaje
+    final String order = _lenguajesSort == _GithubLenguajesSort.porcentaje
         ? 'ordenado por porcentaje'
         : 'ordenado por repos';
-    final String topLabel =
-        _lenguajesTopN > 0 ? 'top $_lenguajesTopN' : 'todos los lenguajes';
+    final String topLabel = _lenguajesTopN > 0
+        ? 'top $_lenguajesTopN'
+        : 'todos los lenguajes';
     return 'Grafico de barras horizontales. Cada barra es un lenguaje. '
         'Metrica: $metric. Vista: $topLabel, $order.';
   }
@@ -625,8 +630,7 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
     final _GithubFrameworkMetric metric = _effectiveFrameworkMetric;
     final _GithubFrameworkView view = _effectiveFrameworkView;
     final _GithubFrameworkOrder order = _effectiveFrameworkOrder;
-    final String viewLabel =
-        view == _GithubFrameworkView.variation
+    final String viewLabel = view == _GithubFrameworkView.variation
         ? 'variacion vs periodo anterior'
         : 'valor actual';
     final String orderLabel = switch (order) {
@@ -634,16 +638,16 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
       _GithubFrameworkOrder.growth => 'mayor crecimiento',
       _GithubFrameworkOrder.drop => 'mayor caida',
     };
-    final String topLabel =
-        _frameworkTopN > 0 ? 'top $_frameworkTopN' : 'todos los frameworks';
+    final String topLabel = _frameworkTopN > 0
+        ? 'top $_frameworkTopN'
+        : 'todos los frameworks';
     return 'Grafico de barras por framework. Metrica: '
         '${_frameworkMetricLabel(metric)}. Vista: $viewLabel. '
         'Orden: $orderLabel. $topLabel.';
   }
 
   String _buildCorrelationChartAltText() {
-    final String detail =
-        _scatterDetailMode == _GithubScatterDetailMode.basic
+    final String detail = _scatterDetailMode == _GithubScatterDetailMode.basic
         ? 'basico'
         : 'avanzado';
     return 'Diagrama de dispersion. Eje X: stars (escala log). '
@@ -2102,29 +2106,29 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
                               final double widthPercent = axisMax == 0
                                   ? 0
                                   : currentMetric / axisMax;
-                                return _buildTapTooltip(
-                                  message: sortByPercentage
-                                      ? '${_formatTech(item.lenguaje)}: ${item.porcentaje.toStringAsFixed(1)}%'
-                                      : '${_formatTech(item.lenguaje)}: ${item.reposCount} repos',
-                                  child: Container(
-                                    height: 28,
-                                    width: max(
-                                      40,
-                                      (constraints.maxWidth - 130) * widthPercent,
-                                    ).toDouble(),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          distinctColors[index %
-                                              distinctColors.length],
-                                      borderRadius: const BorderRadius.horizontal(
-                                        right: Radius.circular(4),
-                                      ),
+                              return _buildTapTooltip(
+                                message: sortByPercentage
+                                    ? '${_formatTech(item.lenguaje)}: ${item.porcentaje.toStringAsFixed(1)}%'
+                                    : '${_formatTech(item.lenguaje)}: ${item.reposCount} repos',
+                                child: Container(
+                                  height: 28,
+                                  width: max(
+                                    40,
+                                    (constraints.maxWidth - 130) * widthPercent,
+                                  ).toDouble(),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        distinctColors[index %
+                                            distinctColors.length],
+                                    borderRadius: const BorderRadius.horizontal(
+                                      right: Radius.circular(4),
                                     ),
                                   ),
-                                );
-                              }).toList(),
-                            ),
+                                ),
+                              );
+                            }).toList(),
                           ),
+                        ),
                         const SizedBox(height: 8),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -3224,21 +3228,21 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
     if (correlacion.isEmpty) {
       return null;
     }
-    final List<CorrelacionModel> ordered = List<CorrelacionModel>.from(
-      correlacion,
-    )..sort((CorrelacionModel a, CorrelacionModel b) {
-        final double scoreA = (a.outlierScore ?? a.contributorsPer1kStars);
-        final double scoreB = (b.outlierScore ?? b.contributorsPer1kStars);
-        final int byScore = scoreB.compareTo(scoreA);
-        if (byScore != 0) {
-          return byScore;
-        }
-        final int byContributors = b.contributors.compareTo(a.contributors);
-        if (byContributors != 0) {
-          return byContributors;
-        }
-        return b.stars.compareTo(a.stars);
-      });
+    final List<CorrelacionModel> ordered =
+        List<CorrelacionModel>.from(correlacion)
+          ..sort((CorrelacionModel a, CorrelacionModel b) {
+            final double scoreA = (a.outlierScore ?? a.contributorsPer1kStars);
+            final double scoreB = (b.outlierScore ?? b.contributorsPer1kStars);
+            final int byScore = scoreB.compareTo(scoreA);
+            if (byScore != 0) {
+              return byScore;
+            }
+            final int byContributors = b.contributors.compareTo(a.contributors);
+            if (byContributors != 0) {
+              return byContributors;
+            }
+            return b.stars.compareTo(a.stars);
+          });
     return ordered.firstWhere(
       (CorrelacionModel item) => item.repoName.trim().isNotEmpty,
       orElse: () => ordered.first,
@@ -3543,46 +3547,49 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        color: accentColor.withValues(alpha: 0.1),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          color: accentColor.withValues(alpha: 0.1),
+                        ),
+                        child: imagePath == null
+                            ? Icon(fallbackIcon, color: accentColor, size: 26)
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.asset(
+                                  imagePath,
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
                       ),
-                      child: imagePath == null
-                          ? Icon(fallbackIcon, color: accentColor, size: 26)
-                          : ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.asset(imagePath, fit: BoxFit.contain),
-                            ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: accentColor,
-                          height: 1.25,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: accentColor,
+                            height: 1.25,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  description,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF475569),
-                    height: 1.35,
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Text(
+                    description,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF475569),
+                      height: 1.35,
+                    ),
+                  ),
                 ],
               ),
             );

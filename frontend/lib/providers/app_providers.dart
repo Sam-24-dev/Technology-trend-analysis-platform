@@ -5,6 +5,7 @@ import '../models/data_load_state.dart';
 import '../models/home_highlights_models.dart';
 import '../models/history_index_models.dart';
 import '../models/run_manifest_models.dart';
+import '../models/community_availability.dart';
 import '../models/technology_profile_models.dart';
 import '../repositories/home_repository.dart';
 import '../repositories/github_repository.dart';
@@ -59,6 +60,13 @@ final runManifestProvider = FutureProvider<DataLoadState<RunManifestPublic>>((
   return ref.watch(runManifestRepositoryProvider).loadRunManifest();
 });
 
+final communityAvailabilityProvider = Provider<CommunityAvailability>((ref) {
+  final state = ref.watch(runManifestProvider);
+  if (state.isLoading) return const CommunityAvailability(pending: true);
+  if (state.hasError) return const CommunityAvailability(invalid: true);
+  return CommunityAvailability.fromState(state.requireValue);
+});
+
 final historyIndexProvider = FutureProvider<DataLoadState<HistoryIndexModel>>((
   ref,
 ) async {
@@ -67,33 +75,76 @@ final historyIndexProvider = FutureProvider<DataLoadState<HistoryIndexModel>>((
 
 final trendTemporalProvider =
     FutureProvider<DataLoadState<TrendTemporalViewData>>((ref) async {
+      final availability = CommunityAvailability.fromState(
+        await ref.watch(runManifestProvider.future),
+      );
+      if (!availability.allowsScore) {
+        return DataLoadState.degraded(
+          null,
+          message: CommunityAvailability.scoreMessage,
+        );
+      }
       return ref.watch(trendRepositoryProvider).loadTrendTemporalView();
     });
 
 final technologyProfilesProvider =
     FutureProvider<DataLoadState<TechnologyProfilesPayload>>((ref) async {
+      final availability = CommunityAvailability.fromState(
+        await ref.watch(runManifestProvider.future),
+      );
+      if (!availability.allowsScore) {
+        return DataLoadState.degraded(
+          null,
+          message: CommunityAvailability.scoreMessage,
+        );
+      }
       return ref
           .watch(technologyProfilesRepositoryProvider)
           .loadTechnologyProfiles();
     });
 
-final githubDashboardProvider =
-    FutureProvider<DataLoadState<GithubDashboardData>>((ref) async {
-      return ref.watch(githubRepositoryProvider).loadDashboardData();
-    });
+final githubDashboardProvider = FutureProvider<DataLoadState<GithubDashboardData>>((
+  ref,
+) async {
+  // Metadata changes expire data caches, but metadata errors do not gate core sources.
+  ref.watch(runManifestProvider.future);
+  return ref.watch(githubRepositoryProvider).loadDashboardData();
+});
 
 final stackoverflowDashboardProvider =
     FutureProvider<DataLoadState<StackOverflowDashboardData>>((ref) async {
+      ref.watch(runManifestProvider.future);
       return ref.watch(stackoverflowRepositoryProvider).loadDashboardData();
     });
 
 final redditDashboardProvider =
     FutureProvider<DataLoadState<RedditDashboardData>>((ref) async {
-      return ref.watch(redditRepositoryProvider).loadDashboardData();
+      final availability = CommunityAvailability.fromState(
+        await ref.watch(runManifestProvider.future),
+      );
+      if (!availability.allowsCommunity) {
+        return DataLoadState.degraded(
+          null,
+          message: availability.communityMessage,
+        );
+      }
+      return ref
+          .watch(redditRepositoryProvider)
+          .loadDashboardData(manifest: availability.manifest);
     });
 
 final homeHighlightsProvider =
     FutureProvider<DataLoadState<HomeHighlightsPayloadModel>>((ref) async {
+      final availability = CommunityAvailability.fromState(
+        await ref.watch(runManifestProvider.future),
+      );
+      // Legacy highlights cannot certify the current recovery snapshot.
+      if (availability.isRecovery || availability.invalid) {
+        return DataLoadState.degraded(
+          null,
+          message: 'Se muestran señales actuales por fuente.',
+        );
+      }
       return ref.watch(homeRepositoryProvider).loadHomeHighlights();
     });
 

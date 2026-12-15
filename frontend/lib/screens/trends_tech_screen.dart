@@ -15,6 +15,7 @@ import '../models/stackoverflow_models.dart';
 import '../models/technology_profile_models.dart';
 import '../models/trend_history_models.dart';
 import '../providers/app_providers.dart';
+import '../widgets/community_availability_notice.dart';
 import '../utils/tech_slug.dart';
 import '../widgets/chart_card.dart';
 import '../widgets/chart_legend.dart';
@@ -28,6 +29,7 @@ class TrendsTechScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final availability = ref.watch(communityAvailabilityProvider);
     final AsyncValue<DataLoadState<GithubDashboardData>> githubAsync = ref
         .watch(githubDashboardProvider);
     final AsyncValue<DataLoadState<StackOverflowDashboardData>> soAsync = ref
@@ -42,9 +44,10 @@ class TrendsTechScreen extends ConsumerWidget {
         ref.watch(technologyProfilesProvider);
 
     final DataLoadState<GithubDashboardData>? githubState =
-        githubAsync.asData?.value;
-    final DataLoadState<StackOverflowDashboardData>? soState =
-        soAsync.asData?.value;
+        githubAsync.isLoading ? null : githubAsync.asData?.value;
+    final DataLoadState<StackOverflowDashboardData>? soState = soAsync.isLoading
+        ? null
+        : soAsync.asData?.value;
     final DataLoadState<RedditDashboardData>? redditState =
         redditAsync.asData?.value;
     final DataLoadState<TrendTemporalViewData>? trendState =
@@ -58,25 +61,30 @@ class TrendsTechScreen extends ConsumerWidget {
     final String rawSlug = technology;
     final String normalizedSlug = normalizeSlug(rawSlug);
     final TechnologyProfilesPayload? profilesPayload = profilesState?.data;
-    final TechnologyProfile? profile =
-        _resolveProfile(profilesPayload, normalizedSlug);
+    final TechnologyProfile? profile = availability.allowsScore
+        ? _resolveProfile(profilesPayload, normalizedSlug)
+        : null;
     final bool usingBridge = profile != null && profilesPayload != null;
     final String techName =
         (profile != null && profile.displayName.trim().isNotEmpty)
-            ? profile.displayName
-            : _displayName(rawSlug);
+        ? profile.displayName
+        : _displayName(rawSlug);
     final _TechSummary summary = _buildSummary(
       tech: rawSlug,
       githubState: githubState,
       soState: soState,
-      redditState: redditState,
-      trendState: trendState,
+      redditState: availability.allowsCurrentCommunity ? redditState : null,
+      trendState: availability.allowsScore ? trendState : null,
+      includeCommunity: availability.allowsCurrentCommunity,
     );
 
-    final bool awaitingBridge = profilesAsync.isLoading && !usingBridge;
+    final bool awaitingBridge =
+        availability.allowsScore && profilesAsync.isLoading && !usingBridge;
     final bool legacyLoading =
         !usingBridge &&
-        (githubAsync.isLoading || soAsync.isLoading || trendAsync.isLoading) &&
+        (githubAsync.isLoading ||
+            soAsync.isLoading ||
+            (availability.allowsScore && trendAsync.isLoading)) &&
         summary.githubMainValue == 0 &&
         summary.stackMainValue == 0;
 
@@ -105,7 +113,11 @@ class TrendsTechScreen extends ConsumerWidget {
             techName: techName,
             summary: summary,
             manifest: manifest,
-            bridgeMessage: profilesState?.message,
+            bridgeMessage: availability.allowsScore
+                ? profilesState?.message
+                : null,
+            scoreBlocked: !availability.allowsScore,
+            includeCommunity: availability.allowsCurrentCommunity,
           );
         }
         final Widget content = Padding(
@@ -184,10 +196,7 @@ class TrendsTechScreen extends ConsumerWidget {
             children: <Widget>[
               primary,
               const SizedBox(height: 16),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: scaledSecondary,
-              ),
+              Align(alignment: Alignment.centerLeft, child: scaledSecondary),
             ],
           );
         }
@@ -224,13 +233,13 @@ class TrendsTechScreen extends ConsumerWidget {
       prevLabel,
       latestLabel,
     );
-    final String trendDeltaLabel =
-        _buildDeltaLabel(profile.deltaScore, unit: 'pts');
-    const String weightsTooltip =
-        'Puntaje total = GH 40% · SO 35% · RD 25%.';
+    final String trendDeltaLabel = _buildDeltaLabel(
+      profile.deltaScore,
+      unit: 'pts',
+    );
+    const String weightsTooltip = 'Puntaje total = GH 40% · SO 35% · RD 25%.';
     final String rankingDeltaLabel = _formatRankingDelta(profile.deltaRanking);
-    final List<_InsightLine> insights =
-        _buildInsights(profile.summaryInsights);
+    final List<_InsightLine> insights = _buildInsights(profile.summaryInsights);
     final bool isDegraded = manifest?.degradedMode == true;
 
     final Widget headerBlock = _buildResponsiveHeroHeader(
@@ -292,7 +301,7 @@ class TrendsTechScreen extends ConsumerWidget {
     );
 
     return <Widget>[
-        _buildBreadcrumb(context, textTheme),
+      _buildBreadcrumb(context, textTheme),
       const SizedBox(height: 8),
       headerBlock,
       if (isDegraded)
@@ -340,8 +349,13 @@ class TrendsTechScreen extends ConsumerWidget {
             code: 'SO',
             title: profile.stackoverflowSummary.displayName,
             mainValue: _formatScore(profile.stackoverflowSummary.scoreActual),
-            deltaLabel: _buildDeltaLabel(profile.stackoverflowSummary.deltaScore),
-            contextText: _sourceContext(profile.stackoverflowSummary, prevLabel),
+            deltaLabel: _buildDeltaLabel(
+              profile.stackoverflowSummary.deltaScore,
+            ),
+            contextText: _sourceContext(
+              profile.stackoverflowSummary,
+              prevLabel,
+            ),
             metricA: 'Prev',
             valueA: _formatScore(profile.stackoverflowSummary.scorePrev),
             metricB: 'Delta',
@@ -383,6 +397,8 @@ class TrendsTechScreen extends ConsumerWidget {
     required _TechSummary summary,
     required RunManifestPublic? manifest,
     required String? bridgeMessage,
+    required bool scoreBlocked,
+    required bool includeCommunity,
   }) {
     final TextTheme textTheme = Theme.of(context).textTheme;
     final bool showBridgeWarning =
@@ -416,32 +432,39 @@ class TrendsTechScreen extends ConsumerWidget {
           ),
         ],
       ),
-      secondary: _TrendScoreChip(score: summary.trendScore),
+      secondary: scoreBlocked
+          ? const SizedBox(
+              width: 280,
+              child: CommunityAvailabilityNotice(scoreOnly: true),
+            )
+          : _TrendScoreChip(score: summary.trendScore),
     );
 
     return <Widget>[
       _buildBreadcrumb(context, textTheme),
       const SizedBox(height: 8),
       headerBlock,
+      const CommunityAvailabilityNotice(),
       if (showBridgeWarning)
         const DegradedStateCard(
           message:
               'Bridge no disponible. Usando datos legacy (CSV) para mantener el análisis.',
           severity: DegradedSeverity.cached,
         ),
-      if (isDegraded)
+      if (isDegraded && !scoreBlocked)
         const DegradedStateCard(
           message:
               'Modo degradado: algunos datasets no estuvieron disponibles.',
         ),
       const SizedBox(height: 20),
-      ChartCard(
-        title: 'Evolución del aporte por fuente (fallback)',
-        subtitle: 'Serie sintetizada para continuidad visual.',
-        badgeText: 'Fallback',
-        height: compact ? 280 : 320,
-        chart: _buildLineChart(summary),
-      ),
+      if (!scoreBlocked)
+        ChartCard(
+          title: 'Evolución del aporte por fuente (fallback)',
+          subtitle: 'Serie sintetizada para continuidad visual.',
+          badgeText: 'Fallback',
+          height: compact ? 280 : 320,
+          chart: _buildLineChart(summary),
+        ),
       const SizedBox(height: 20),
       Text(
         'Contribución por fuente',
@@ -461,7 +484,8 @@ class TrendsTechScreen extends ConsumerWidget {
             title: 'GitHub',
             mainValue: summary.githubMainValueLabel,
             deltaLabel: '',
-            contextText: 'Repositorios en tendencia. Señal técnica más estable.',
+            contextText:
+                'Repositorios en tendencia. Señal técnica más estable.',
             metricA: 'Top',
             valueA: summary.githubTopLabel,
             metricB: 'Stars',
@@ -473,27 +497,29 @@ class TrendsTechScreen extends ConsumerWidget {
             title: 'StackOverflow',
             mainValue: summary.stackMainValueLabel,
             deltaLabel: '',
-            contextText: 'Preguntas recientes. Calidad de discusión en la fuente.',
+            contextText:
+                'Preguntas recientes. Calidad de discusión en la fuente.',
             metricA: 'Aceptación',
             valueA: summary.stackAcceptanceLabel,
             metricB: 'Top',
             valueB: summary.stackTopLabel,
           ),
-          _SourceCard(
-            color: const Color(0xFFEF4444),
-            code: 'RD',
-            title: 'Reddit',
-            mainValue: summary.redditMainValueLabel,
-            deltaLabel: '',
-            contextText: summary.redditUnavailable
-                ? 'Fuente no disponible. Continuidad visual con datos cacheados.'
-                : 'Pulso de la comunidad. Tema dominante: ${summary.redditTopicLabel}.',
-            metricA: 'Sentimiento',
-            valueA: summary.redditSentimentLabel,
-            metricB: 'Tema',
-            valueB: summary.redditTopicLabel,
-            available: !summary.redditUnavailable,
-          ),
+          if (includeCommunity)
+            _SourceCard(
+              color: const Color(0xFFEF4444),
+              code: 'RD',
+              title: 'Reddit',
+              mainValue: summary.redditMainValueLabel,
+              deltaLabel: '',
+              contextText: summary.redditUnavailable
+                  ? 'Fuente no disponible. Continuidad visual con datos cacheados.'
+                  : 'Pulso de la comunidad. Tema dominante: ${summary.redditTopicLabel}.',
+              metricA: 'Sentimiento',
+              valueA: summary.redditSentimentLabel,
+              metricB: 'Tema',
+              valueB: summary.redditTopicLabel,
+              available: !summary.redditUnavailable,
+            ),
         ],
       ),
       const SizedBox(height: 22),
@@ -518,10 +544,7 @@ class TrendsTechScreen extends ConsumerWidget {
       return Center(
         child: Text(
           'Histórico insuficiente para graficar.',
-          style: TextStyle(
-            fontSize: 13,
-            color: const Color(0xFF64748B),
-          ),
+          style: TextStyle(fontSize: 13, color: const Color(0xFF64748B)),
         ),
       );
     }
@@ -533,29 +556,28 @@ class TrendsTechScreen extends ConsumerWidget {
       return Center(
         child: Text(
           'No hay fuentes disponibles para graficar.',
-          style: const TextStyle(
-            fontSize: 13,
-            color: Color(0xFF64748B),
-          ),
+          style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
         ),
       );
     }
-    final double maxValue = history.fold<double>(
-      0,
-      (double max, TechnologySourceHistoryPoint point) {
-        final double localMax = <double>[
-          showGithub ? point.githubScore : 0,
-          showStack ? point.stackOverflowScore : 0,
-          showReddit ? point.redditScore : 0,
-        ].reduce((double a, double b) => a > b ? a : b);
-        return localMax > max ? localMax : max;
-      },
-    );
-    final double maxY =
-        maxValue <= 0 ? 100 : ((maxValue * 1.1) / 10).ceilToDouble() * 10;
+    final double maxValue = history.fold<double>(0, (
+      double max,
+      TechnologySourceHistoryPoint point,
+    ) {
+      final double localMax = <double>[
+        showGithub ? point.githubScore : 0,
+        showStack ? point.stackOverflowScore : 0,
+        showReddit ? point.redditScore : 0,
+      ].reduce((double a, double b) => a > b ? a : b);
+      return localMax > max ? localMax : max;
+    });
+    final double maxY = maxValue <= 0
+        ? 100
+        : ((maxValue * 1.1) / 10).ceilToDouble() * 10;
     final double maxX = (history.length - 1).toDouble();
-    final int labelInterval =
-        history.length <= 6 ? 1 : (history.length / 5).ceil();
+    final int labelInterval = history.length <= 6
+        ? 1
+        : (history.length / 5).ceil();
 
     final List<LineChartBarData> series = <LineChartBarData>[
       if (showGithub)
@@ -639,8 +661,9 @@ class TrendsTechScreen extends ConsumerWidget {
                           index != history.length - 1) {
                         return const SizedBox.shrink();
                       }
-                      final String label =
-                          _formatShortDate(history[index].date);
+                      final String label = _formatShortDate(
+                        history[index].date,
+                      );
                       return Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
@@ -809,8 +832,9 @@ class TrendsTechScreen extends ConsumerWidget {
       if (profile.stackoverflowSummary.available) 'StackOverflow',
       if (profile.redditSummary.available) 'Reddit',
     ];
-    final String sourcesLabel =
-        sources.isEmpty ? 'sin fuentes disponibles' : sources.join(', ');
+    final String sourcesLabel = sources.isEmpty
+        ? 'sin fuentes disponibles'
+        : sources.join(', ');
     return 'Grafico de lineas por fuente. Fuentes: $sourcesLabel. '
         'Eje X: snapshots. Eje Y: score por fuente.';
   }
@@ -859,10 +883,7 @@ class TrendsTechScreen extends ConsumerWidget {
     return '$day/$month/${parsed.year}';
   }
 
-  static String _buildComparisonLabel(
-    String prevLabel,
-    String latestLabel,
-  ) {
+  static String _buildComparisonLabel(String prevLabel, String latestLabel) {
     if (prevLabel.isEmpty || latestLabel.isEmpty) {
       return '';
     }
@@ -894,10 +915,7 @@ class TrendsTechScreen extends ConsumerWidget {
     return '$sign${value.toStringAsFixed(2)}';
   }
 
-  static String _buildDeltaLabel(
-    double? delta, {
-    String unit = '',
-  }) {
+  static String _buildDeltaLabel(double? delta, {String unit = ''}) {
     if (delta == null) {
       return 'Sin histórico previo';
     }
@@ -986,9 +1004,7 @@ class TrendsTechScreen extends ConsumerWidget {
     return clean;
   }
 
-  static List<_InsightLine> _buildInsights(
-    TechnologySummaryInsights summary,
-  ) {
+  static List<_InsightLine> _buildInsights(TechnologySummaryInsights summary) {
     final List<_InsightLine> insights = <_InsightLine>[];
     final TechnologyDominantSourceInsight? dominant = summary.dominantSource;
     if (dominant != null) {
@@ -1088,34 +1104,30 @@ class TrendsTechScreen extends ConsumerWidget {
             ),
             _buildTapTooltip(
               message: tooltip,
-              child: Icon(
-                Icons.info_outline_rounded,
-                size: 14,
-                color: color,
-              ),
+              child: Icon(Icons.info_outline_rounded, size: 14, color: color),
             ),
           ],
         ),
       ),
     );
-    }
+  }
 
-    Widget _buildTapTooltip({required String message, required Widget child}) {
-      final GlobalKey<TooltipState> tooltipKey = GlobalKey<TooltipState>();
-      return Tooltip(
-        key: tooltipKey,
-        message: message,
-        waitDuration: const Duration(milliseconds: 200),
-        showDuration: const Duration(seconds: 2),
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: () => tooltipKey.currentState?.ensureTooltipVisible(),
-          child: child,
-        ),
-      );
-    }
-  
-    Widget _buildLineChart(_TechSummary summary) {
+  Widget _buildTapTooltip({required String message, required Widget child}) {
+    final GlobalKey<TooltipState> tooltipKey = GlobalKey<TooltipState>();
+    return Tooltip(
+      key: tooltipKey,
+      message: message,
+      waitDuration: const Duration(milliseconds: 200),
+      showDuration: const Duration(seconds: 2),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => tooltipKey.currentState?.ensureTooltipVisible(),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _buildLineChart(_TechSummary summary) {
     final List<FlSpot> githubSpots = _buildSeries(summary.githubSeries);
     final List<FlSpot> stackSpots = _buildSeries(summary.stackSeries);
     final List<FlSpot> redditSpots = _buildSeries(summary.redditSeries);
@@ -1252,10 +1264,7 @@ class TrendsTechScreen extends ConsumerWidget {
       final List<String> parts = trimmed.split('-');
       return parts
           .where((String part) => part.isNotEmpty)
-          .map(
-            (String part) =>
-                '${part[0].toUpperCase()}${part.substring(1)}',
-          )
+          .map((String part) => '${part[0].toUpperCase()}${part.substring(1)}')
           .join(' ');
     }
     if (trimmed.length == 1) {
@@ -1270,6 +1279,7 @@ class TrendsTechScreen extends ConsumerWidget {
     required DataLoadState<StackOverflowDashboardData>? soState,
     required DataLoadState<RedditDashboardData>? redditState,
     required DataLoadState<TrendTemporalViewData>? trendState,
+    required bool includeCommunity,
   }) {
     final String normalizedTech = normalizeKey(tech);
 
@@ -1365,13 +1375,12 @@ class TrendsTechScreen extends ConsumerWidget {
 
     final double trendScore =
         trend?.items
-            .where(
-              (TrendTopEntry entry) {
-                final String entryKey =
-                    entry.slug.isNotEmpty ? entry.slug : entry.tecnologia;
-                return normalizeKey(entryKey) == normalizedTech;
-              },
-            )
+            .where((TrendTopEntry entry) {
+              final String entryKey = entry.slug.isNotEmpty
+                  ? entry.slug
+                  : entry.tecnologia;
+              return normalizeKey(entryKey) == normalizedTech;
+            })
             .map((TrendTopEntry entry) => entry.trendScore)
             .cast<double?>()
             .firstWhere((double? item) => item != null, orElse: () => null) ??
@@ -1391,16 +1400,18 @@ class TrendsTechScreen extends ConsumerWidget {
       ),
       _InsightLine(
         title: 'Calidad de discusión',
-        body: 'Aceptación media en StackOverflow: ${soAcceptance.toStringAsFixed(1)}%.',
+        body:
+            'Aceptación media en StackOverflow: ${soAcceptance.toStringAsFixed(1)}%.',
       ),
-      _InsightLine(
-        title: redditUnavailable
-            ? 'Reddit temporalmente no disponible'
-            : 'Pulso de comunidad',
-        body: redditUnavailable
-            ? 'Reddit no disponible. Fallback con caché.'
-            : 'Tema: $redditTopic (${_compactInt(redditMentions)} menciones).',
-      ),
+      if (includeCommunity)
+        _InsightLine(
+          title: redditUnavailable
+              ? 'Reddit temporalmente no disponible'
+              : 'Pulso de comunidad',
+          body: redditUnavailable
+              ? 'Reddit no disponible. Fallback con caché.'
+              : 'Tema: $redditTopic (${_compactInt(redditMentions)} menciones).',
+        ),
     ];
 
     return _TechSummary(
@@ -1541,10 +1552,12 @@ class _SourceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color accent = available ? color : const Color(0xFFCBD5F5);
-    final Color titleColor =
-        available ? const Color(0xFF0F172A) : const Color(0xFF64748B);
-    final Color subtitleColor =
-        available ? const Color(0xFF64748B) : const Color(0xFF94A3B8);
+    final Color titleColor = available
+        ? const Color(0xFF0F172A)
+        : const Color(0xFF64748B);
+    final Color subtitleColor = available
+        ? const Color(0xFF64748B)
+        : const Color(0xFF94A3B8);
     final String contextCopy = contextText.trim();
     final Widget? statusChip = !available
         ? _buildStatusChip('No disponible', const Color(0xFFDC2626))
@@ -1638,17 +1651,11 @@ class _SourceCard extends StatelessWidget {
                 children: <Widget>[
                   Text(
                     '$metricA: $valueA',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: subtitleColor,
-                    ),
+                    style: TextStyle(fontSize: 13, color: subtitleColor),
                   ),
                   Text(
                     '$metricB: $valueB',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: subtitleColor,
-                    ),
+                    style: TextStyle(fontSize: 13, color: subtitleColor),
                   ),
                 ],
               ),
@@ -1706,49 +1713,49 @@ class _InsightPanel extends StatelessWidget {
                 ),
               ]
             : insights
-                .map(
-                  (_InsightLine line) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Container(
-                          width: 8,
-                          height: 8,
-                          margin: const EdgeInsets.only(top: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF2563EB),
-                            borderRadius: BorderRadius.circular(999),
+                  .map(
+                    (_InsightLine line) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            margin: const EdgeInsets.only(top: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2563EB),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                line.title,
-                                style: textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF0F172A),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  line.title,
+                                  style: textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF0F172A),
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                line.body,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  color: const Color(0xFF475569),
-                                  height: 1.3,
+                                const SizedBox(height: 4),
+                                Text(
+                                  line.body,
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    color: const Color(0xFF475569),
+                                    height: 1.3,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                )
-                .toList(),
+                  )
+                  .toList(),
       ),
     );
   }
@@ -1800,8 +1807,3 @@ class _TechSummary {
     required this.insights,
   });
 }
-
-
-
-
-

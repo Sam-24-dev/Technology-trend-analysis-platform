@@ -16,8 +16,11 @@ class DataService {
     if (cleaned.isNotEmpty) {
       return cleaned;
     }
-    final String fileName =
-        assetPath.replaceAll('\\', '/').split('/').last.trim();
+    final String fileName = assetPath
+        .replaceAll('\\', '/')
+        .split('/')
+        .last
+        .trim();
     return FeatureFlags.buildRemoteAssetUrl(fileName);
   }
 
@@ -52,7 +55,15 @@ class DataService {
 
   Future<RunManifestPublic> loadPublicRunManifest() async {
     final payload = await loadJsonMap('assets/data/run_manifest.json');
-    return RunManifestPublic.fromMap(payload);
+    try {
+      if (payload['manifest_version'] is! String ||
+          payload['manifest_version'] == '') {
+        throw const FormatException('Manifest identity missing');
+      }
+      return RunManifestPublic.fromMap(payload);
+    } catch (_) {
+      throw const FormatException('Invalid public manifest');
+    }
   }
 
   Future<Map<String, dynamic>> loadRedditSentimentPublic() async {
@@ -127,37 +138,27 @@ class DataService {
   }
 
   Future<Map<String, dynamic>> loadStackOverflowVolumeHistoryPublic() async {
-    return _loadJsonBridge(
-      assetPath: 'assets/data/so_volumen_history.json',
-    );
+    return _loadJsonBridge(assetPath: 'assets/data/so_volumen_history.json');
   }
 
   Future<Map<String, dynamic>>
   loadStackOverflowAcceptanceHistoryPublic() async {
-    return _loadJsonBridge(
-      assetPath: 'assets/data/so_aceptacion_history.json',
-    );
+    return _loadJsonBridge(assetPath: 'assets/data/so_aceptacion_history.json');
   }
 
   Future<Map<String, dynamic>> loadStackOverflowTrendsHistoryPublic() async {
-    return _loadJsonBridge(
-      assetPath: 'assets/data/so_tendencias_history.json',
-    );
+    return _loadJsonBridge(assetPath: 'assets/data/so_tendencias_history.json');
   }
 
   Future<Map<String, dynamic>> loadHomeHighlights() async {
-    return _loadJsonBridge(
-      assetPath: 'assets/data/home_highlights.json',
-    );
+    return _loadJsonBridge(assetPath: 'assets/data/home_highlights.json');
   }
 
   Future<Map<String, dynamic>> loadTechnologyProfiles() async {
     if (!FeatureFlags.useHistoryBridgeJson) {
       throw Exception('technology profiles bridge disabled by feature flag');
     }
-    return _loadJsonBridge(
-      assetPath: 'assets/data/technology_profiles.json',
-    );
+    return _loadJsonBridge(assetPath: 'assets/data/technology_profiles.json');
   }
 
   Future<HistoryIndexModel> loadHistoryIndex() async {
@@ -182,8 +183,8 @@ class DataService {
           final latestSnapshot = trendHistory.snapshots.last;
           final TrendSnapshotModel? previousSnapshot =
               trendHistory.snapshots.length >= 2
-                  ? trendHistory.snapshots[trendHistory.snapshots.length - 2]
-                  : null;
+              ? trendHistory.snapshots[trendHistory.snapshots.length - 2]
+              : null;
           return TrendTemporalViewData(
             source: 'bridge_json',
             snapshotCount: trendHistory.snapshotCount,

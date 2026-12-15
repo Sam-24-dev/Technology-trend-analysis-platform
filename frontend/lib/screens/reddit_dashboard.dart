@@ -11,6 +11,7 @@ import '../models/data_load_state.dart';
 import '../models/reddit_models.dart';
 import '../models/run_manifest_models.dart';
 import '../providers/app_providers.dart';
+import '../widgets/community_availability_notice.dart';
 import '../services/download/download_service.dart';
 import '../widgets/chart_card.dart';
 import '../widgets/chart_legend.dart';
@@ -38,6 +39,7 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
   String? degradedMessage;
   String? errorMessage;
   Timer? _autoRefreshTimer;
+  int _loadGeneration = 0;
   int _sentimientoTopN = 0;
   _SentimientoSort _sentimientoSort = _SentimientoSort.porcentajePositivo;
   int _temasTopN = 0;
@@ -56,6 +58,9 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
   void initState() {
     super.initState();
     _loadData();
+    ref.listenManual(runManifestProvider, (previous, next) {
+      if (!next.isLoading) _loadData();
+    });
     _startAutoRefresh();
   }
 
@@ -76,9 +81,11 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
   }
 
   Future<void> _loadData() async {
+    final generation = ++_loadGeneration;
+    if (mounted) setState(() => isLoading = true);
     try {
       final state = await ref.refresh(redditDashboardProvider.future);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final RedditDashboardData? data = state.data;
 
       if (state.isError || data == null) {
@@ -105,6 +112,7 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
         isLoading = false;
       });
     } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
       if (kDebugMode) {
         debugPrint('Error cargando datos: $e');
       }
@@ -117,6 +125,14 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    final availability = ref.watch(communityAvailabilityProvider);
+    if (availability.pending) return _buildLoadingSkeleton(context);
+    if (!availability.allowsCommunity) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: CommunityAvailabilityNotice(),
+      );
+    }
     if (isLoading) {
       return _buildLoadingSkeleton(context);
     }
@@ -205,6 +221,7 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
                   ),
                 ],
               ),
+              const CommunityAvailabilityNotice(),
               if (isDegraded)
                 DegradedStateCard(
                   severity: DegradedSeverity.unavailable,
@@ -220,7 +237,11 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
               ChartCard(
                 title: _sentimientoChartTitle,
                 subtitle: _sentimientoChartSubtitle,
-                badgeText: isDegraded ? 'en caché' : null,
+                badgeText: availability.isHistorical
+                    ? 'histórico'
+                    : isDegraded
+                    ? 'en caché'
+                    : null,
                 height: 400,
                 chart: _buildSentimientoChart(),
                 legend: _buildSentimientoLegend(),
@@ -230,7 +251,11 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
               ChartCard(
                 title: _temasChartTitle,
                 subtitle: _temasChartSubtitle,
-                badgeText: isDegraded ? 'en caché' : null,
+                badgeText: availability.isHistorical
+                    ? 'histórico'
+                    : isDegraded
+                    ? 'en caché'
+                    : null,
                 height: 450,
                 chart: _buildTemasChart(),
                 legend: _buildTemasLegend(),
@@ -240,7 +265,11 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
               ChartCard(
                 title: _interseccionChartTitle,
                 subtitle: _interseccionChartSubtitle,
-                badgeText: isDegraded ? 'parcial' : null,
+                badgeText: availability.isHistorical
+                    ? 'histórico'
+                    : isDegraded
+                    ? 'parcial'
+                    : null,
                 height: 470,
                 chart: _buildInterseccionChart(),
                 legend: _buildInterseccionLegend(),
@@ -312,11 +341,20 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
           children: const <Widget>[
             SkeletonLine(width: 160, height: 16),
             SizedBox(height: 16),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
             SizedBox(height: 12),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
             SizedBox(height: 12),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
           ],
         ),
       ),
@@ -326,40 +364,21 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
   Widget _buildSentimientoLegend() {
     return const ChartLegend(
       items: <ChartLegendItemData>[
-        ChartLegendItemData(
-          label: 'Negativo',
-          color: Color(0xFFEF4444),
-        ),
-        ChartLegendItemData(
-          label: 'Neutro',
-          color: Color(0xFF94A3B8),
-        ),
-        ChartLegendItemData(
-          label: 'Positivo',
-          color: Color(0xFF10B981),
-        ),
+        ChartLegendItemData(label: 'Negativo', color: Color(0xFFEF4444)),
+        ChartLegendItemData(label: 'Neutro', color: Color(0xFF94A3B8)),
+        ChartLegendItemData(label: 'Positivo', color: Color(0xFF10B981)),
       ],
     );
   }
 
   Widget _buildTemasLegend() {
-    final bool renderDelta =
-        _temasDisplayMode == _RedditTemasDisplayMode.delta;
+    final bool renderDelta = _temasDisplayMode == _RedditTemasDisplayMode.delta;
     if (renderDelta) {
       return const ChartLegend(
         items: <ChartLegendItemData>[
-          ChartLegendItemData(
-            label: 'Crecimiento',
-            color: Color(0xFF10B981),
-          ),
-          ChartLegendItemData(
-            label: 'Caida',
-            color: Color(0xFFDC2626),
-          ),
-          ChartLegendItemData(
-            label: 'Sin cambio',
-            color: Color(0xFF94A3B8),
-          ),
+          ChartLegendItemData(label: 'Crecimiento', color: Color(0xFF10B981)),
+          ChartLegendItemData(label: 'Caida', color: Color(0xFFDC2626)),
+          ChartLegendItemData(label: 'Sin cambio', color: Color(0xFF94A3B8)),
         ],
       );
     }
@@ -377,14 +396,8 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
   Widget _buildInterseccionLegend() {
     return const ChartLegend(
       items: <ChartLegendItemData>[
-        ChartLegendItemData(
-          label: 'GitHub',
-          color: Color(0xFF2563EB),
-        ),
-        ChartLegendItemData(
-          label: 'Reddit',
-          color: Color(0xFFFF4500),
-        ),
+        ChartLegendItemData(label: 'GitHub', color: Color(0xFF2563EB)),
+        ChartLegendItemData(label: 'Reddit', color: Color(0xFFFF4500)),
         ChartLegendItemData(
           label: 'Brecha',
           color: Color(0xFF93C5FD),
@@ -396,8 +409,9 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
 
   String _buildSentimientoChartAltText() {
     final int visible = _sentimientoVisibleCount;
-    final String topLabel =
-        visible > 0 ? 'top $visible' : 'sin datos disponibles';
+    final String topLabel = visible > 0
+        ? 'top $visible'
+        : 'sin datos disponibles';
     return 'Grafico de barras apiladas. Muestra sentimiento por framework. '
         'Vista: $topLabel. Orden: $_sentimientoOrderLabel.';
   }
@@ -405,15 +419,15 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
   String _buildTemasChartAltText() {
     final int visible = _temasVisibleCount;
     final String topLabel = visible > 0 ? 'top $visible' : 'sin datos';
-    final String metricLabel =
-        _temasMetric == _RedditTemasMetric.share
+    final String metricLabel = _temasMetric == _RedditTemasMetric.share
         ? '% participacion'
         : 'menciones';
-    final String viewLabel =
-        _temasDisplayMode == _RedditTemasDisplayMode.delta
+    final String viewLabel = _temasDisplayMode == _RedditTemasDisplayMode.delta
         ? 'variacion vs corrida anterior'
         : 'valor actual';
-    final String sortLabel = switch (_temasSortEnabled ? _temasSort : _RedditTemasSort.menciones) {
+    final String sortLabel = switch (_temasSortEnabled
+        ? _temasSort
+        : _RedditTemasSort.menciones) {
       _RedditTemasSort.menciones => 'mas menciones',
       _RedditTemasSort.growth => 'mayor crecimiento',
       _RedditTemasSort.drop => 'mayor caida',
@@ -1321,8 +1335,8 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
                           ? const Color(0xFF94A3B8)
                           : renderDelta
                           ? (isNegativeDelta
-                              ? const Color(0xFFDC2626)
-                              : const Color(0xFF10B981))
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFF10B981))
                           : const Color(0xFFFF4500),
                       width: 26,
                       borderRadius: BorderRadius.vertical(
@@ -2060,8 +2074,7 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
 
     return _InsightCardData(
       title: '$topicName concentra el mayor volumen de menciones en Reddit',
-      description:
-          '${leader.menciones} menciones en el corte.',
+      description: '${leader.menciones} menciones en el corte.',
       iconColor: _resolveInsightColor(
         topicName,
         fallbackColor: const Color(0xFFFF4500),
@@ -2473,53 +2486,53 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: card.iconColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: card.iconAsset != null
-                          ? Padding(
-                              padding: const EdgeInsets.all(6),
-                              child: Image.asset(
-                                card.iconAsset!,
-                                fit: BoxFit.contain,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: card.iconColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: card.iconAsset != null
+                            ? Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Image.asset(
+                                  card.iconAsset!,
+                                  fit: BoxFit.contain,
+                                ),
+                              )
+                            : Icon(
+                                card.iconData ?? Icons.extension_rounded,
+                                color: card.iconColor,
+                                size: 26,
                               ),
-                            )
-                          : Icon(
-                              card.iconData ?? Icons.extension_rounded,
-                              color: card.iconColor,
-                              size: 26,
-                            ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        card.title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: card.iconColor,
-                          height: 1.25,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          card.title,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: card.iconColor,
+                            height: 1.25,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  card.description,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF475569),
-                    height: 1.35,
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Text(
+                    card.description,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF475569),
+                      height: 1.35,
+                    ),
+                  ),
                 ],
               ),
             );
@@ -2537,7 +2550,10 @@ class _RedditDashboardState extends ConsumerState<RedditDashboard> {
                 child: card.iconAsset != null
                     ? Padding(
                         padding: const EdgeInsets.all(6),
-                        child: Image.asset(card.iconAsset!, fit: BoxFit.contain),
+                        child: Image.asset(
+                          card.iconAsset!,
+                          fit: BoxFit.contain,
+                        ),
                       )
                     : Icon(
                         card.iconData ?? Icons.extension_rounded,

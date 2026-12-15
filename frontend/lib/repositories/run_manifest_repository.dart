@@ -20,6 +20,10 @@ class RunManifestRepository {
     try {
       final manifest = await dataService.loadPublicRunManifest();
       return DataLoadState.data(manifest);
+    } on FormatException {
+      return DataLoadState.error(
+        'No se pudo verificar el manifest de disponibilidad.',
+      );
     } catch (error) {
       return DataLoadState.degraded(
         null,

@@ -1,6 +1,7 @@
 import '../models/dashboard_domain_models.dart';
 import '../models/data_load_state.dart';
 import '../models/reddit_models.dart';
+import '../models/run_manifest_models.dart';
 import '../services/data_service.dart';
 
 class RedditRepository {
@@ -8,7 +9,10 @@ class RedditRepository {
 
   const RedditRepository(this.dataService);
 
-  Future<DataLoadState<RedditDashboardData>> loadDashboardData() async {
+  Future<DataLoadState<RedditDashboardData>> loadDashboardData({
+    RunManifestPublic? manifest,
+  }) async {
+    if (manifest?.isRecovery == true) return _loadRecoveryData(manifest!);
     final errors = <String>[];
     List<SentimientoModel> sentimiento = [];
     List<TemasEmergentesModel> temas = [];
@@ -120,5 +124,108 @@ class RedditRepository {
       return DataLoadState.degraded(payload, message: errors.join(' | '));
     }
     return DataLoadState.data(payload);
+  }
+
+  Future<DataLoadState<RedditDashboardData>> _loadRecoveryData(
+    RunManifestPublic manifest,
+  ) async {
+    if (manifest.communityStatus == 'unavailable') {
+      return DataLoadState.degraded(
+        null,
+        message: 'Reddit no está disponible temporalmente',
+      );
+    }
+    try {
+      final expected = {
+        for (final s
+            in manifest.communityStatus == 'historical'
+                ? manifest.historicalDatasets
+                : manifest.datasetSummaries)
+          s.dataset: s,
+      };
+      final sentiment = await dataService.loadRedditSentimentPublic();
+      final topics = await dataService.loadRedditTopicsHistoryPublic();
+      final intersection = await dataService
+          .loadRedditIntersectionHistoryPublic();
+      void check(
+        Map<String, dynamic> bridge,
+        String name,
+        String items,
+        String count,
+      ) {
+        final summary = expected[name];
+        final rows = bridge[items];
+        final provenance = bridge['source_provenance'];
+        if (summary == null ||
+            rows is! List ||
+            rows.any((r) => r is! Map) ||
+            rows.length != summary.rowCount ||
+            bridge[count] != summary.rowCount ||
+            bridge['dataset'] != name ||
+            bridge['source_updated_at_utc'] != summary.updatedAtUtc ||
+            provenance is! Map ||
+            provenance.length != 3 ||
+            provenance['source'] != 'reddit' ||
+            provenance['mode'] != 'source_package' ||
+            provenance['source_date_utc'] !=
+                summary.updatedAtUtc.substring(0, 10)) {
+          throw const FormatException(
+            'Community assets do not match the manifest',
+          );
+        }
+        if (name != 'reddit_sentimiento_frameworks' &&
+            bridge['latest_snapshot_date'] != provenance['source_date_utc']) {
+          throw const FormatException('Community snapshot date mismatch');
+        }
+      }
+
+      check(
+        sentiment,
+        'reddit_sentimiento_frameworks',
+        'frameworks',
+        'framework_count',
+      );
+      check(topics, 'reddit_temas_emergentes', 'latest_topics', 'topic_count');
+      check(
+        intersection,
+        'interseccion_github_reddit',
+        'latest_items',
+        'item_count',
+      );
+      return DataLoadState.data(
+        RedditDashboardData(
+          sentimiento: (sentiment['frameworks'] as List)
+              .map(
+                (r) => SentimientoModel.fromMap(Map<String, dynamic>.from(r)),
+              )
+              .toList(),
+          temas: (topics['latest_topics'] as List)
+              .map(
+                (r) =>
+                    TemasEmergentesModel.fromMap(Map<String, dynamic>.from(r)),
+              )
+              .toList(),
+          interseccion: (intersection['latest_items'] as List)
+              .map(
+                (r) => InterseccionModel.fromMap(Map<String, dynamic>.from(r)),
+              )
+              .toList(),
+          sentimientoSummary: sentiment['summary'] is Map
+              ? RedditSentimentSummaryModel.fromMap(
+                  Map<String, dynamic>.from(sentiment['summary']),
+                )
+              : null,
+          temasHistory: RedditTemasHistoryModel.fromMap(topics),
+          interseccionHistory: RedditInterseccionHistoryModel.fromMap(
+            intersection,
+          ),
+        ),
+      );
+    } catch (_) {
+      // No CSV or cached fallback may replace explicitly identified recovery assets.
+      return DataLoadState.error(
+        'No se pudieron verificar los datos de Reddit para este período.',
+      );
+    }
   }
 }

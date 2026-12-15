@@ -10,6 +10,7 @@ import '../models/run_manifest_models.dart';
 import '../models/stackoverflow_models.dart';
 import '../models/trend_history_models.dart';
 import '../providers/app_providers.dart';
+import '../widgets/community_availability_notice.dart';
 import '../router/app_router.dart';
 import '../utils/tech_slug.dart';
 import '../widgets/degraded_state_card.dart';
@@ -20,6 +21,7 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final availability = ref.watch(communityAvailabilityProvider);
     final TextTheme textTheme = Theme.of(context).textTheme;
     final ColorScheme colors = Theme.of(context).colorScheme;
     final DataLoadState<RunManifestPublic>? manifestState = ref
@@ -29,7 +31,23 @@ class HomeScreen extends ConsumerWidget {
     final homeHighlightsAsync = ref.watch(homeHighlightsProvider);
     final DataLoadState<HomeHighlightsPayloadModel>? homeHighlightsState =
         homeHighlightsAsync.asData?.value;
-    final HomeHighlightsPayloadModel? highlights = homeHighlightsState?.data;
+    final HomeHighlightsPayloadModel? highlights =
+        availability.isRecovery || availability.invalid || availability.pending
+        ? null
+        : homeHighlightsState?.data;
+    final stackAsync = availability.isRecovery
+        ? ref.watch(stackoverflowDashboardProvider)
+        : null;
+    final recoveryStack = stackAsync?.isLoading == false
+        ? stackAsync?.asData?.value.data
+        : null;
+    final redditAsync =
+        availability.isRecovery && availability.allowsCurrentCommunity
+        ? ref.watch(redditDashboardProvider)
+        : null;
+    final recoveryReddit = redditAsync?.isLoading == false
+        ? redditAsync?.asData?.value.data
+        : null;
     final int? githubRepos =
         _positiveOrNull(manifestState?.data?.totalReposClasificables) ??
         _homeSignalInt(
@@ -40,6 +58,12 @@ class HomeScreen extends ConsumerWidget {
         ) ??
         _homeHighlightInt(highlights, 'github', 'total_classifiable_repos');
     final int? stackQuestions =
+        (recoveryStack?.volumen.isNotEmpty == true
+            ? recoveryStack!.volumen.fold<int>(
+                0,
+                (total, row) => total + row.preguntas,
+              )
+            : null) ??
         _homeSignalInt(
           highlights,
           'stackoverflow',
@@ -47,190 +71,206 @@ class HomeScreen extends ConsumerWidget {
           'total_questions',
         ) ??
         _homeHighlightInt(highlights, 'stackoverflow', 'total_questions');
-    final int? redditMentions =
-        _homeSignalInt(highlights, 'reddit', 'graph_2', 'total_menciones') ??
-        _homeHighlightInt(highlights, 'reddit', 'total_menciones');
+    final int? redditMentions = availability.allowsCurrentCommunity
+        ? (recoveryReddit?.temas.isNotEmpty == true
+                  ? recoveryReddit!.temas.fold<int>(
+                      0,
+                      (total, row) => total + row.menciones,
+                    )
+                  : null) ??
+              _homeSignalInt(
+                highlights,
+                'reddit',
+                'graph_2',
+                'total_menciones',
+              ) ??
+              _homeHighlightInt(highlights, 'reddit', 'total_menciones')
+        : null;
 
     return _HomeScrollRestore(
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-        final bool compact = constraints.maxWidth < 760;
-        final double horizontalPadding = compact ? 16 : 28;
-        final double contentWidth =
-            constraints.maxWidth - (horizontalPadding * 2);
-        final double kpiCardWidth = contentWidth < 540
-            ? contentWidth
-            : compact
-            ? (contentWidth - 16) / 2
-            : 232;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            horizontalPadding,
-            24,
-            horizontalPadding,
-            32,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Tech Trends',
-                style: textTheme.headlineLarge?.copyWith(
-                  fontSize: compact ? 32 : 40,
-                  color: const Color(0xFF0F172A),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Análisis integral de tendencias tecnológicas',
-                style: textTheme.titleMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 28),
-              Wrap(
-                spacing: 16,
-                runSpacing: 16,
-                children: [
-                  _buildKpiCard(
-                    width: kpiCardWidth,
-                    icon: Icons.code_rounded,
-                    value: _formatMetric(githubRepos),
-                    label: 'Repositorios clasificables',
-                    color: Colors.blue,
+          final bool compact = constraints.maxWidth < 760;
+          final double horizontalPadding = compact ? 16 : 28;
+          final double contentWidth =
+              constraints.maxWidth - (horizontalPadding * 2);
+          final double kpiCardWidth = contentWidth < 540
+              ? contentWidth
+              : compact
+              ? (contentWidth - 16) / 2
+              : 232;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              24,
+              horizontalPadding,
+              32,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Tech Trends',
+                  style: textTheme.headlineLarge?.copyWith(
+                    fontSize: compact ? 32 : 40,
+                    color: const Color(0xFF0F172A),
                   ),
-                  _buildKpiCard(
-                    width: kpiCardWidth,
-                    icon: Icons.question_answer_rounded,
-                    value: _formatMetric(stackQuestions),
-                    label: 'Preguntas Procesadas',
-                    color: const Color(0xFFF48024),
-                  ),
-                  _buildKpiCard(
-                    width: kpiCardWidth,
-                    icon: Icons.forum_rounded,
-                    value: _formatMetric(redditMentions),
-                    label: 'Menciones en Reddit',
-                    color: const Color(0xFFFF4500),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFE5E7EB), width: 1),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
                 ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 8),
+                Text(
+                  'Análisis integral de tendencias tecnológicas',
+                  style: textTheme.titleMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const CommunityAvailabilityNotice(),
+                const SizedBox(height: 28),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
                   children: [
-                    Text(
-                      'Insights clave',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF1F2937),
-                      ),
+                    _buildKpiCard(
+                      width: kpiCardWidth,
+                      icon: Icons.code_rounded,
+                      value: _formatMetric(githubRepos),
+                      label: 'Repositorios clasificables',
+                      color: Colors.blue,
                     ),
-                    SizedBox(height: 20),
-                    _DynamicHomeInsights(),
+                    _buildKpiCard(
+                      width: kpiCardWidth,
+                      icon: Icons.question_answer_rounded,
+                      value: _formatMetric(stackQuestions),
+                      label: 'Preguntas Procesadas',
+                      color: const Color(0xFFF48024),
+                    ),
+                    _buildKpiCard(
+                      width: kpiCardWidth,
+                      icon: Icons.forum_rounded,
+                      value: _formatMetric(redditMentions),
+                      label: 'Menciones en Reddit',
+                      color: const Color(0xFFFF4500),
+                    ),
                   ],
                 ),
-              ),
-
-              const SizedBox(height: 24),
-
-              const _TrendTemporalBridgeCard(),
-
-              const SizedBox(height: 28),
-
-              Text(
-                'Sobre el Dashboard',
-                style: textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 24),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: const Color(0xFFE5E7EB),
+                      width: 1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.03),
+                        blurRadius: 16,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Insights clave',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1F2937),
+                        ),
+                      ),
+                      SizedBox(height: 20),
+                      _DynamicHomeInsights(),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
 
-              Wrap(
-                spacing: 24,
-                runSpacing: 24,
-                children: [
-                  _buildInfoCard(
-                    context: context,
-                    icon: Icons.code_rounded,
-                    title: 'GitHub Data',
-                    description:
-                        'Análisis de repos nuevos y commits del corte actual, con ranking de lenguajes y frameworks.',
-                    color: Colors.blue,
-                    route: AppRoutes.github,
-                  ),
-                  _buildInfoCard(
-                    context: context,
-                    icon: Icons.question_answer_rounded,
-                    title: 'StackOverflow Data',
-                    description:
-                        'Actividad por tecnología a lo largo del tiempo: volumen, variación y tasa de aceptación.',
-                    color: const Color(0xFFF48024),
-                    route: AppRoutes.stackoverflow,
-                  ),
-                  _buildInfoCard(
-                    context: context,
-                    icon: Icons.forum_rounded,
-                    title: 'Reddit Data',
-                    description:
-                        'Sentimiento y crecimiento de temas en la comunidad, con cambios vs corrida previa.',
-                    color: const Color(0xFFFF4500),
-                    route: AppRoutes.reddit,
-                  ),
-                ],
-              ),
+                const SizedBox(height: 24),
 
-              const SizedBox(height: 36),
+                const _TrendTemporalBridgeCard(),
 
-              Text(
-                'Integrantes del Equipo',
-                style: textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 28),
+
+                Text(
+                  'Sobre el Dashboard',
+                  style: textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              _buildTeamMember(
-                'Samir Caizapasto',
-                'Líder del proyecto · Arquitectura, ETL GitHub y dashboards',
-                Icons.code_rounded,
-                Colors.blue,
-              ),
-              _buildTeamMember(
-                'Andrés Salinas',
-                'Ingeniería de datos · ETL StackOverflow y dashboards',
-                Icons.question_answer_rounded,
-                const Color(0xFFF48024),
-              ),
-              _buildTeamMember(
-                'Mateo Mayorga',
-                'Ingeniería de datos · ETL Reddit y visualización',
-                Icons.forum_rounded,
-                const Color(0xFFFF4500),
-              ),
+                const SizedBox(height: 20),
 
-              const SizedBox(height: 36),
-            ],
-          ),
-        );
-      },
-    ),
+                Wrap(
+                  spacing: 24,
+                  runSpacing: 24,
+                  children: [
+                    _buildInfoCard(
+                      context: context,
+                      icon: Icons.code_rounded,
+                      title: 'GitHub Data',
+                      description:
+                          'Análisis de repos nuevos y commits del corte actual, con ranking de lenguajes y frameworks.',
+                      color: Colors.blue,
+                      route: AppRoutes.github,
+                    ),
+                    _buildInfoCard(
+                      context: context,
+                      icon: Icons.question_answer_rounded,
+                      title: 'StackOverflow Data',
+                      description:
+                          'Actividad por tecnología a lo largo del tiempo: volumen, variación y tasa de aceptación.',
+                      color: const Color(0xFFF48024),
+                      route: AppRoutes.stackoverflow,
+                    ),
+                    _buildInfoCard(
+                      context: context,
+                      icon: Icons.forum_rounded,
+                      title: 'Reddit Data',
+                      description:
+                          'Sentimiento y crecimiento de temas en la comunidad, con cambios vs corrida previa.',
+                      color: const Color(0xFFFF4500),
+                      route: AppRoutes.reddit,
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 36),
+
+                Text(
+                  'Integrantes del Equipo',
+                  style: textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _buildTeamMember(
+                  'Samir Caizapasto',
+                  'Líder del proyecto · Arquitectura, ETL GitHub y dashboards',
+                  Icons.code_rounded,
+                  Colors.blue,
+                ),
+                _buildTeamMember(
+                  'Andrés Salinas',
+                  'Ingeniería de datos · ETL StackOverflow y dashboards',
+                  Icons.question_answer_rounded,
+                  const Color(0xFFF48024),
+                ),
+                _buildTeamMember(
+                  'Mateo Mayorga',
+                  'Ingeniería de datos · ETL Reddit y visualización',
+                  Icons.forum_rounded,
+                  const Color(0xFFFF4500),
+                ),
+
+                const SizedBox(height: 36),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -432,10 +472,7 @@ class HomeScreen extends ConsumerWidget {
                   child: Icon(icon, color: color, size: 18),
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  name,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
+                Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Text(
                   role,
@@ -457,7 +494,10 @@ class HomeScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    Text(
+                      name,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                     Text(
                       role,
                       style: const TextStyle(color: Color(0xFF475569)),
@@ -480,8 +520,7 @@ class _HomeScrollRestore extends ConsumerStatefulWidget {
   const _HomeScrollRestore({required this.child});
 
   @override
-  ConsumerState<_HomeScrollRestore> createState() =>
-      _HomeScrollRestoreState();
+  ConsumerState<_HomeScrollRestore> createState() => _HomeScrollRestoreState();
 }
 
 class _HomeScrollRestoreState extends ConsumerState<_HomeScrollRestore> {
@@ -525,8 +564,9 @@ class _HomeScrollRestoreState extends ConsumerState<_HomeScrollRestore> {
       _restoreAttempts = 0;
       return;
     }
-    final ScrollController? controller =
-        PrimaryScrollController.maybeOf(context);
+    final ScrollController? controller = PrimaryScrollController.maybeOf(
+      context,
+    );
     if (controller == null || !controller.hasClients) {
       _retryRestore();
       return;
@@ -541,8 +581,7 @@ class _HomeScrollRestoreState extends ConsumerState<_HomeScrollRestore> {
       _retryRestore();
       return;
     }
-    final double target =
-        pendingOffset.clamp(position.minScrollExtent, max);
+    final double target = pendingOffset.clamp(position.minScrollExtent, max);
     controller.jumpTo(target);
     ref.read(homeReturnScrollOffsetProvider.notifier).state = null;
     _restoreAttempts = 0;
@@ -565,19 +604,24 @@ class _DynamicHomeInsights extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final homeHighlightsAsync = ref.watch(homeHighlightsProvider);
+    final availability = ref.watch(communityAvailabilityProvider);
     final DataLoadState<HomeHighlightsPayloadModel>? homeHighlightsState =
         homeHighlightsAsync.asData?.value;
     final DataLoadState<TrendTemporalViewData>? trendState = ref
         .watch(trendTemporalProvider)
         .asData
         ?.value;
-    final String? comparisonDate = _formatUtcDateShort(
-      trendState?.data?.previousSnapshotDate ??
-          trendState?.data?.latestSnapshotDate,
-    );
+    final String? comparisonDate = availability.allowsScore
+        ? _formatUtcDateShort(
+            trendState?.data?.previousSnapshotDate ??
+                trendState?.data?.latestSnapshotDate,
+          )
+        : null;
 
     final HomeHighlightsPayloadModel? highlightsPayload =
-        homeHighlightsState?.data;
+        availability.isRecovery || availability.invalid || availability.pending
+        ? null
+        : homeHighlightsState?.data;
     if (homeHighlightsState == null && homeHighlightsAsync.isLoading) {
       return const Text(
         'Cargando insights...',
@@ -592,6 +636,10 @@ class _DynamicHomeInsights extends ConsumerWidget {
         comparisonDate: comparisonDate,
       );
     } else {
+      if (ref.watch(githubDashboardProvider).isLoading ||
+          ref.watch(stackoverflowDashboardProvider).isLoading) {
+        return const Text('Cargando insights...');
+      }
       final DataLoadState<GithubDashboardData>? githubState = ref
           .watch(githubDashboardProvider)
           .asData
@@ -614,6 +662,9 @@ class _DynamicHomeInsights extends ConsumerWidget {
         reddit: redditState?.data,
         manifest: manifestState?.data,
         comparisonDate: comparisonDate,
+        includeCommunity: ref
+            .watch(communityAvailabilityProvider)
+            .allowsCurrentCommunity,
       );
     }
 
@@ -639,10 +690,12 @@ class _DynamicHomeInsights extends ConsumerWidget {
     required String? comparisonDate,
   }) {
     return highlights
-        .map((highlight) => _buildInsightFromHighlight(
-              highlight,
-              comparisonDate: comparisonDate,
-            ))
+        .map(
+          (highlight) => _buildInsightFromHighlight(
+            highlight,
+            comparisonDate: comparisonDate,
+          ),
+        )
         .toList();
   }
 
@@ -675,8 +728,10 @@ class _DynamicHomeInsights extends ConsumerWidget {
           _payloadString(highlight, 'framework', fallback: highlight.entity),
         );
         final int commits = _payloadInt(highlight, 'commits_2025');
-        final int? deltaCommits =
-            _payloadNullableInt(highlight, 'delta_commits');
+        final int? deltaCommits = _payloadNullableInt(
+          highlight,
+          'delta_commits',
+        );
         final double? growthPct = _payloadNullableDouble(
           highlight,
           'growth_pct',
@@ -801,8 +856,10 @@ class _DynamicHomeInsights extends ConsumerWidget {
           _payloadString(highlight, 'tema', fallback: highlight.entity),
         );
         final int mentions = _payloadInt(highlight, 'menciones');
-        final int? deltaMentions =
-            _payloadNullableInt(highlight, 'delta_menciones');
+        final int? deltaMentions = _payloadNullableInt(
+          highlight,
+          'delta_menciones',
+        );
         final double? growthPct = _payloadNullableDouble(
           highlight,
           'growth_pct',
@@ -864,6 +921,7 @@ class _DynamicHomeInsights extends ConsumerWidget {
     required RedditDashboardData? reddit,
     required RunManifestPublic? manifest,
     required String? comparisonDate,
+    required bool includeCommunity,
   }) {
     final List<_InsightItem> items = <_InsightItem>[];
 
@@ -933,14 +991,7 @@ class _DynamicHomeInsights extends ConsumerWidget {
         _InsightItem(
           title: '$frameworkName lidera los commits frontend en GitHub',
           description:
-              '${_buildFrameworkLeaderDescription(
-                topFramework.commits2025,
-                deltaCommits: topFramework.deltaCommits,
-                growthPct: topFramework.growthPct,
-                trendDirection: topFramework.trendDirection,
-                periodLabel: periodText,
-                comparisonDate: comparisonDate,
-              )}$secondName',
+              '${_buildFrameworkLeaderDescription(topFramework.commits2025, deltaCommits: topFramework.deltaCommits, growthPct: topFramework.growthPct, trendDirection: topFramework.trendDirection, periodLabel: periodText, comparisonDate: comparisonDate)}$secondName',
           color: _colorForKeyword(frameworkName),
           assetPath: _logoForKeyword(frameworkName),
           fallbackIcon: _fallbackIconForKeyword(
@@ -951,6 +1002,7 @@ class _DynamicHomeInsights extends ConsumerWidget {
       );
     }
 
+    if (!includeCommunity) return items;
     final TemasEmergentesModel? topTopic = _topTopic(reddit?.temas);
     final TemasEmergentesModel? secondTopic = _secondTopic(reddit?.temas);
     if (topTopic != null) {
@@ -1038,7 +1090,10 @@ class _DynamicHomeInsights extends ConsumerWidget {
     return double.tryParse(highlight.payload[key]?.toString() ?? '') ?? 0.0;
   }
 
-  static double? _payloadNullableDouble(HomeHighlightModel highlight, String key) {
+  static double? _payloadNullableDouble(
+    HomeHighlightModel highlight,
+    String key,
+  ) {
     return double.tryParse(highlight.payload[key]?.toString() ?? '');
   }
 
@@ -1370,15 +1425,17 @@ class _HomeInsightTile extends StatelessWidget {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double viewportWidth = MediaQuery.sizeOf(context).width;
-        final bool compact =
-            viewportWidth < 520 || constraints.maxWidth < 420;
+        final bool compact = viewportWidth < 520 || constraints.maxWidth < 420;
         return Container(
           width: compact ? constraints.maxWidth : null,
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: item.color.withValues(alpha: 0.3), width: 2),
+            border: Border.all(
+              color: item.color.withValues(alpha: 0.3),
+              width: 2,
+            ),
             boxShadow: <BoxShadow>[
               BoxShadow(
                 color: item.color.withValues(alpha: 0.08),
@@ -1406,7 +1463,11 @@ class _HomeInsightTile extends StatelessWidget {
                                 fit: BoxFit.contain,
                               ),
                             )
-                          : Icon(item.fallbackIcon, color: item.color, size: 24),
+                          : Icon(
+                              item.fallbackIcon,
+                              color: item.color,
+                              size: 24,
+                            ),
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -1442,9 +1503,16 @@ class _HomeInsightTile extends StatelessWidget {
                       child: item.assetPath != null
                           ? ClipRRect(
                               borderRadius: BorderRadius.circular(8),
-                              child: Image.asset(item.assetPath!, fit: BoxFit.contain),
+                              child: Image.asset(
+                                item.assetPath!,
+                                fit: BoxFit.contain,
+                              ),
                             )
-                          : Icon(item.fallbackIcon, color: item.color, size: 24),
+                          : Icon(
+                              item.fallbackIcon,
+                              color: item.color,
+                              size: 24,
+                            ),
                     ),
                     const SizedBox(width: 16),
                     Expanded(
@@ -1531,8 +1599,9 @@ class _TrendTemporalBridgeCardState
   }
 
   void _openTrendDetail(TrendTopEntry item) {
-    final ScrollController? scrollController =
-        PrimaryScrollController.maybeOf(context);
+    final ScrollController? scrollController = PrimaryScrollController.maybeOf(
+      context,
+    );
     if (scrollController != null && scrollController.hasClients) {
       ref.read(homeReturnScrollOffsetProvider.notifier).state =
           scrollController.position.pixels;
@@ -1553,6 +1622,10 @@ class _TrendTemporalBridgeCardState
 
   @override
   Widget build(BuildContext context) {
+    if (!ref.watch(communityAvailabilityProvider).allowsScore) {
+      return const CommunityAvailabilityNotice(scoreOnly: true);
+    }
+
     final trendAsync = ref.watch(trendTemporalProvider);
 
     return Container(
@@ -1586,13 +1659,12 @@ class _TrendTemporalBridgeCardState
           final _RankingFilterResult filterResult = _applyFilter(rawItems);
           final List<TrendTopEntry> items = filterResult.items;
           final String? latestSnapshotDate = trendData?.latestSnapshotDate;
-          final String? previousSnapshotDate =
-              trendData?.previousSnapshotDate;
+          final String? previousSnapshotDate = trendData?.previousSnapshotDate;
           final String topChipLabel = items.isEmpty
               ? 'Sin datos disponibles'
               : _selectedView == _HomeRankingView.multiSource
-                  ? '>=2 fuentes activas - ${items.length} tecnologias'
-                  : '${_viewLabel(_selectedView)} - ${items.length} elementos';
+              ? '>=2 fuentes activas - ${items.length} tecnologias'
+              : '${_viewLabel(_selectedView)} - ${items.length} elementos';
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1706,8 +1778,10 @@ class _TrendTemporalBridgeCardState
                       const Expanded(
                         child: Text(
                           'Ranking calculado con datos combinados de GitHub, StackOverflow y Reddit.',
-                          style:
-                              TextStyle(fontSize: 13, color: Color(0xFF475569)),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF475569),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1726,7 +1800,10 @@ class _TrendTemporalBridgeCardState
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     'Comparado (UTC): ${_formatUtcDate(previousSnapshotDate)} -> ${_formatUtcDate(latestSnapshotDate)}',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF475569),
+                    ),
                   ),
                 )
               else if (latestSnapshotDate != null)
@@ -1734,7 +1811,10 @@ class _TrendTemporalBridgeCardState
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     'Snapshot actual (UTC): ${_formatUtcDate(latestSnapshotDate)}',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF475569),
+                    ),
                   ),
                 ),
               if (state.isDegraded)
@@ -1742,7 +1822,8 @@ class _TrendTemporalBridgeCardState
                   padding: const EdgeInsets.only(top: 10),
                   child: DegradedStateCard(
                     message:
-                        state.message ?? 'Modo degradado activo en la vista temporal.',
+                        state.message ??
+                        'Modo degradado activo en la vista temporal.',
                   ),
                 ),
               const SizedBox(height: 14),
@@ -1786,10 +1867,9 @@ class _TrendTemporalBridgeCardState
                                   ? i == 0
                                   : items[i].ranking == 1,
                               onNavigate: () => _openTrendDetail(items[i]),
-                              comparisonDate:
-                                  previousSnapshotDate == null
-                                      ? null
-                                      : _formatUtcDate(previousSnapshotDate),
+                              comparisonDate: previousSnapshotDate == null
+                                  ? null
+                                  : _formatUtcDate(previousSnapshotDate),
                             ),
                           ),
                       ],
@@ -1809,10 +1889,11 @@ class _TrendTemporalBridgeCardState
     }
     switch (_selectedView) {
       case _HomeRankingView.topRecommended:
-        final recommended = items
-            .where((entry) => entry.fuentes >= 2 && entry.trendScore >= 15)
-            .toList()
-          ..sort((a, b) => b.trendScore.compareTo(a.trendScore));
+        final recommended =
+            items
+                .where((entry) => entry.fuentes >= 2 && entry.trendScore >= 15)
+                .toList()
+              ..sort((a, b) => b.trendScore.compareTo(a.trendScore));
         return _RankingFilterResult(items: recommended.take(8).toList());
       case _HomeRankingView.top5:
         return _RankingFilterResult(items: items.take(5).toList());
@@ -1833,24 +1914,24 @@ class _TrendTemporalBridgeCardState
           ),
         )
         .toList();
-    }
+  }
 
-    Widget _buildTapTooltip({required String message, required Widget child}) {
-      final GlobalKey<TooltipState> tooltipKey = GlobalKey<TooltipState>();
-      return Tooltip(
-        key: tooltipKey,
-        message: message,
-        waitDuration: const Duration(milliseconds: 200),
-        showDuration: const Duration(seconds: 2),
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: () => tooltipKey.currentState?.ensureTooltipVisible(),
-          child: child,
-        ),
-      );
-    }
+  Widget _buildTapTooltip({required String message, required Widget child}) {
+    final GlobalKey<TooltipState> tooltipKey = GlobalKey<TooltipState>();
+    return Tooltip(
+      key: tooltipKey,
+      message: message,
+      waitDuration: const Duration(milliseconds: 200),
+      showDuration: const Duration(seconds: 2),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => tooltipKey.currentState?.ensureTooltipVisible(),
+        child: child,
+      ),
+    );
+  }
 
-    static String _viewLabel(_HomeRankingView view) {
+  static String _viewLabel(_HomeRankingView view) {
     switch (view) {
       case _HomeRankingView.topRecommended:
         return 'Top recomendado';
@@ -1887,6 +1968,7 @@ class _TrendTemporalBridgeCardState
     return '$day/$month/${parsed.year}';
   }
 }
+
 class _TrendTopEntryCard extends StatefulWidget {
   final TrendTopEntry item;
   final bool isTopRank;
@@ -2084,36 +2166,29 @@ class _TrendTopEntryCardState extends State<_TrendTopEntryCard> {
   Widget _buildDeltaBadges() {
     final double? deltaScore = widget.item.deltaScore;
     final String? comparisonDate = widget.comparisonDate;
-    final String deltaLabel =
-        (deltaScore != null && comparisonDate != null)
-            ? '${_formatSigned(deltaScore)} pts vs $comparisonDate'
-            : 'Variacion no disponible';
-    final Color deltaColor =
-        deltaScore == null
-            ? const Color(0xFF64748B)
-            : deltaScore > 0
-                ? const Color(0xFF15803D)
-                : deltaScore < 0
-                    ? const Color(0xFFB91C1C)
-                    : const Color(0xFF475569);
-    final IconData deltaIcon =
-        deltaScore == null
-            ? Icons.horizontal_rule_rounded
-            : deltaScore > 0
-                ? Icons.arrow_upward_rounded
-                : deltaScore < 0
-                    ? Icons.arrow_downward_rounded
-                    : Icons.remove_rounded;
+    final String deltaLabel = (deltaScore != null && comparisonDate != null)
+        ? '${_formatSigned(deltaScore)} pts vs $comparisonDate'
+        : 'Variacion no disponible';
+    final Color deltaColor = deltaScore == null
+        ? const Color(0xFF64748B)
+        : deltaScore > 0
+        ? const Color(0xFF15803D)
+        : deltaScore < 0
+        ? const Color(0xFFB91C1C)
+        : const Color(0xFF475569);
+    final IconData deltaIcon = deltaScore == null
+        ? Icons.horizontal_rule_rounded
+        : deltaScore > 0
+        ? Icons.arrow_upward_rounded
+        : deltaScore < 0
+        ? Icons.arrow_downward_rounded
+        : Icons.remove_rounded;
 
     return Wrap(
       spacing: 8,
       runSpacing: 6,
       children: [
-        _buildDeltaChip(
-          icon: deltaIcon,
-          label: deltaLabel,
-          color: deltaColor,
-        ),
+        _buildDeltaChip(icon: deltaIcon, label: deltaLabel, color: deltaColor),
         _buildDeltaChip(
           icon: _rankingChangeIcon(),
           label: _rankingChangeLabel(),
@@ -2156,9 +2231,9 @@ class _TrendTopEntryCardState extends State<_TrendTopEntryCard> {
         ),
       ),
     );
-    }
+  }
 
-    String _rankingChangeLabel() {
+  String _rankingChangeLabel() {
     final int? deltaRanking = widget.item.deltaRanking;
     final int? rankingPrev = widget.item.rankingPrev;
     if (deltaRanking == null || rankingPrev == null) {
@@ -2235,10 +2310,10 @@ class _TrendTopEntryCardState extends State<_TrendTopEntryCard> {
       spacing: 8,
       runSpacing: 6,
       children: contributions.map((meta) {
-        final bool hasData =
-            available.contains(meta.code) || meta.value > 0.0;
-        final String valueLabel =
-            hasData ? meta.value.toStringAsFixed(2) : '--';
+        final bool hasData = available.contains(meta.code) || meta.value > 0.0;
+        final String valueLabel = hasData
+            ? meta.value.toStringAsFixed(2)
+            : '--';
         return Tooltip(
           message: hasData
               ? '${meta.label}: ${meta.value.toStringAsFixed(2)} pts'
