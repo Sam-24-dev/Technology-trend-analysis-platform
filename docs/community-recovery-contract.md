@@ -4,6 +4,10 @@ This is a Python-only opt-in to `generate_manifest_from_final_bridges(recovery=.
 The CLI, workflows, scheduler, default three-source path, and v1 score engine are
 unchanged. No environment flag or user-supplied date enables recovery.
 
+A current package retains its receipt's original UTC source date as identity.
+Eligibility uses the real execution clock and the inclusive 192-hour age limit;
+crossing midnight does not re-date the package or promote expired history.
+
 ## Inputs and trust boundary
 
 - `community_state`: exactly `current`, `historical`, or `unavailable`.

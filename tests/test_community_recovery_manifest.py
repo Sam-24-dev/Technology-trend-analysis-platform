@@ -10,6 +10,7 @@ from config.run_manifest_public_contract import (
     build_public_run_manifest_from_filesystem, validate_public_run_manifest,
 )
 from generate_run_manifest import generate_manifest_from_final_bridges
+from reddit_source_package import validate_reddit_source_package
 from scripts.check_source_freshness import FINAL_REDDIT_BRIDGES, REQUIRED_SOURCE_DATASETS
 from tests.test_community_historical_package import FINISH, ROOT, package
 
@@ -281,3 +282,76 @@ def test_nonrecovery_semver_acceptance_is_preserved(core, version):
         del payload[name]
     payload["manifest_version"] = version
     assert validate_public_run_manifest(payload) == (True, [])
+
+@pytest.mark.parametrize("elapsed,valid", [
+    (timedelta(hours=1), True),
+    (timedelta(hours=20, minutes=59, seconds=59), True),
+    (timedelta(hours=21), True),
+    (timedelta(hours=24), True),
+    (timedelta(hours=192), True),
+    (timedelta(hours=192, seconds=1), False),
+    (timedelta(seconds=-1), False),
+], ids=["same_day", "before_midnight", "at_midnight", "24_hours", "192_hours", "over_192", "future"])
+def test_current_package_identity_and_freshness_agree(core, elapsed, valid):
+    root, context = core
+    proof, frozen = archive(root)
+    source_date = "2026-11-16"
+    timestamp = "2026-11-16T03:00:00Z"
+    context.update(community_state="current", archive=proof, clock=lambda: FINISH)
+    for summary in context["canonical_summaries"]:
+        summary["updated_at_utc"] = timestamp
+    public = build_public_run_manifest_from_filesystem(root, recovery=context)
+    now = FINISH + elapsed
+    context["clock"] = lambda: now
+    reference = now.isoformat().replace("+00:00", "Z")
+    for summary in context["canonical_summaries"]:
+        summary["updated_at_utc"] = reference
+    public["generated_at_utc"] = public["source_window_end_utc"] = reference
+    for summary in public["dataset_summaries"]:
+        if summary["dataset"] not in FINAL_REDDIT_BRIDGES:
+            summary["updated_at_utc"] = reference
+    public["source_window_start_utc"] = min(s["updated_at_utc"] for s in public["dataset_summaries"])
+    assert validate_public_run_manifest(public)[0] is valid
+    if valid:
+        package = validate_reddit_source_package(root, source_date, now=now)
+        assert package["source_date_utc"] == source_date
+        assert package["extraction_finished_at_utc"] == timestamp
+        assert build_public_run_manifest_from_filesystem(root, recovery=context) == public
+        assert public["historical_datasets"] == []
+        if now.date().isoformat() != source_date:
+            with pytest.raises(ValueError, match="Invalid Reddit source package"):
+                validate_reddit_source_package(root, now.date().isoformat(), now=now)
+    else:
+        with pytest.raises(ValueError, match="Invalid Reddit source package"):
+            validate_reddit_source_package(root, source_date, now=now)
+        with pytest.raises(ValueError, match="Invalid Reddit source package"):
+            build_public_run_manifest_from_filesystem(root, recovery=context)
+    assert all(path.read_bytes() == data for path, data in frozen.items())
+
+
+@pytest.mark.parametrize("defect", ["receipt_date", "invalid_timestamp", "provenance", "hash"])
+def test_current_package_after_midnight_keeps_identity_checks(core, defect):
+    root, context = core
+    proof, frozen = archive(root)
+    relative = "datos/source_packages/reddit/receipt.json" if defect in ("receipt_date", "invalid_timestamp") else "frontend/assets/data/reddit_interseccion_history.json"
+    path = root / relative
+    if defect == "hash":
+        proof["sha256"][relative] = "0" * 64
+    else:
+        data = json.loads(path.read_bytes())
+        if defect == "receipt_date":
+            data["source_date_utc"] = "2026-11-17"
+        elif defect == "invalid_timestamp":
+            data["extraction_finished_at_utc"] = "2026-11-16Z"
+        else:
+            data["source_provenance"]["source_date_utc"] = "2026-11-17"
+        path.write_bytes(json.dumps(data).encode())
+        proof["sha256"][relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    now = FINISH + timedelta(hours=24)
+    context.update(community_state="current", archive=proof, clock=lambda: now)
+    for summary in context["canonical_summaries"]:
+        summary["updated_at_utc"] = now.isoformat().replace("+00:00", "Z")
+    before = {path: path.read_bytes() for path in frozen}
+    with pytest.raises(ValueError):
+        build_public_run_manifest_from_filesystem(root, recovery=context)
+    assert all(path.read_bytes() == data for path, data in before.items())

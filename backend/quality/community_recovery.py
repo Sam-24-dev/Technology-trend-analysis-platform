@@ -126,7 +126,7 @@ def _community_summaries(root, state, archive, now):
     snapshot = _snapshot(root, archive)
     receipt = json.loads(snapshot[root / "datos/source_packages/reddit/receipt.json"], object_pairs_hook=_unique_json_keys)
     validator = validate_reddit_source_package if state == "current" else inspect_historical_reddit_source_package
-    date = now.date().isoformat() if state == "current" else receipt["source_date_utc"]
+    date = receipt["source_date_utc"]
     package = validator(root, date, now=now, read_bytes=snapshot.__getitem__)
     summaries = []
     for dataset, (filename, _) in FINAL_REDDIT_BRIDGES.items():
