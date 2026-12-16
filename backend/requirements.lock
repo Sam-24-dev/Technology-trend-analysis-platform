@@ -6,7 +6,7 @@
 #
 annotated-types==0.7.0
     # via pydantic
-certifi==2026.6.17
+certifi==2026.11.20
     # via requests
 charset-normalizer==3.4.9
     # via requests
