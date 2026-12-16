@@ -100,7 +100,10 @@ class DataHealthBadge extends ConsumerWidget {
         final FrontendHealthData? health = healthState.data;
         final String status = health?.status ?? 'unknown';
         final int sourcesCount = health?.availableSourcesCount ?? 0;
-        final String label = _statusLabel(status);
+        final availability = ref.watch(communityAvailabilityProvider);
+        final String label = availability.isRecovery
+            ? 'parcial'
+            : _statusLabel(status);
         final DataLoadState<RunManifestPublic>? manifestState =
             manifestAsync.asData?.value;
         final RunManifestPublic? manifest = manifestState?.data;

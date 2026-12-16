@@ -272,6 +272,17 @@ class CsvService {
   /// Carga un JSON asset y lo retorna como mapa.
   static Future<Map<String, dynamic>> loadJsonAsMap(String assetPath) async {
     final fileName = assetPath.replaceAll('\\', '/').split('/').last;
+    Map<String, dynamic> parseBody(String body, String source) {
+      try {
+        return _coerceJsonMap(jsonDecode(body), source);
+      } catch (_) {
+        if (fileName == 'run_manifest.json') {
+          throw const FormatException('Invalid public manifest JSON');
+        }
+        rethrow;
+      }
+    }
+
     final errors = <String>[];
     _debugLog('[CsvService] === Loading JSON: $fileName ===');
 
@@ -286,8 +297,9 @@ class CsvService {
             throw Exception('HTTP ${response.statusCode}');
           }
           final body = utf8.decode(response.bodyBytes, allowMalformed: true);
-          return _coerceJsonMap(jsonDecode(body), url);
+          return parseBody(body, url);
         } catch (e) {
+          if (fileName == 'run_manifest.json' && e is FormatException) rethrow;
           errors.add('HTTP $url: $e');
         }
       }
@@ -300,8 +312,9 @@ class CsvService {
     for (final path in unique) {
       try {
         final raw = await rootBundle.loadString(path);
-        return _coerceJsonMap(jsonDecode(raw), path);
+        return parseBody(raw, path);
       } catch (e) {
+        if (fileName == 'run_manifest.json' && e is FormatException) rethrow;
         errors.add('AssetBundle $path: $e');
       }
     }
@@ -323,8 +336,9 @@ class CsvService {
       throw Exception('HTTPS requerido para JSON remoto: $url');
     }
 
-    final response = await (client?.get(uri) ?? http.get(uri))
-        .timeout(const Duration(seconds: 15));
+    final response = await (client?.get(uri) ?? http.get(uri)).timeout(
+      const Duration(seconds: 15),
+    );
     if (response.statusCode != 200) {
       throw Exception('HTTP ${response.statusCode} en $url');
     }
@@ -376,49 +390,51 @@ class CsvService {
             'delta_score': _tryDouble(row['delta_score']),
             'ranking_prev': _tryInt(row['ranking_prev']),
             'delta_ranking': _tryInt(row['delta_ranking']),
-            'available_source_codes':
-                _resolveCsvSourceCodes(row, _asInt(row['fuentes'])),
+            'available_source_codes': _resolveCsvSourceCodes(
+              row,
+              _asInt(row['fuentes']),
+            ),
           },
         )
         .where((row) => (row['tecnologia']?.toString().isNotEmpty ?? false))
         .toList();
 
-      normalized.sort(
-        (a, b) => _asInt(a['ranking']).compareTo(_asInt(b['ranking'])),
-      );
-      return normalized.take(topN).toList();
-    }
+    normalized.sort(
+      (a, b) => _asInt(a['ranking']).compareTo(_asInt(b['ranking'])),
+    );
+    return normalized.take(topN).toList();
+  }
 
-    static double? _tryDouble(dynamic value) {
-      return double.tryParse(value?.toString() ?? '');
-    }
+  static double? _tryDouble(dynamic value) {
+    return double.tryParse(value?.toString() ?? '');
+  }
 
-    static int? _tryInt(dynamic value) {
-      return int.tryParse(value?.toString() ?? '');
-    }
+  static int? _tryInt(dynamic value) {
+    return int.tryParse(value?.toString() ?? '');
+  }
 
-    static List<String> _resolveCsvSourceCodes(
-      Map<String, dynamic> row,
-      int fuentes,
-    ) {
-      final List<String> codes = <String>[];
-      final double gh = _asDouble(row['github_score'], fallback: 0.0);
-      final double so = _asDouble(row['so_score'], fallback: 0.0);
-      final double rd = _asDouble(row['reddit_score'], fallback: 0.0);
-      if (gh > 0) codes.add('GH');
-      if (so > 0) codes.add('SO');
-      if (rd > 0) codes.add('RD');
-      const List<String> ordered = <String>['GH', 'SO', 'RD'];
-      for (final label in ordered) {
-        if (codes.length >= fuentes && fuentes > 0) {
-          break;
-        }
-        if (!codes.contains(label)) {
-          codes.add(label);
-        }
+  static List<String> _resolveCsvSourceCodes(
+    Map<String, dynamic> row,
+    int fuentes,
+  ) {
+    final List<String> codes = <String>[];
+    final double gh = _asDouble(row['github_score'], fallback: 0.0);
+    final double so = _asDouble(row['so_score'], fallback: 0.0);
+    final double rd = _asDouble(row['reddit_score'], fallback: 0.0);
+    if (gh > 0) codes.add('GH');
+    if (so > 0) codes.add('SO');
+    if (rd > 0) codes.add('RD');
+    const List<String> ordered = <String>['GH', 'SO', 'RD'];
+    for (final label in ordered) {
+      if (codes.length >= fuentes && fuentes > 0) {
+        break;
       }
-      return codes;
+      if (!codes.contains(label)) {
+        codes.add(label);
+      }
     }
+    return codes;
+  }
 
   /// Carga metadata publica de run manifest para UI.
   ///
@@ -497,55 +513,56 @@ class CsvService {
       }
 
       final Map latestSnapshotMap = latestSnapshot;
-      final Map? previousSnapshot =
-          rawSnapshots.length >= 2 ? rawSnapshots[rawSnapshots.length - 2] as Map? : null;
+      final Map? previousSnapshot = rawSnapshots.length >= 2
+          ? rawSnapshots[rawSnapshots.length - 2] as Map?
+          : null;
       final String? latestDate = latestSnapshotMap['date']?.toString();
       final String? previousDate = previousSnapshot?['date']?.toString();
-              final topRows = (latestSnapshotMap['top_10'] as List?) ?? const [];
-              final bridgeItems = topRows
-                  .whereType<Map>()
-                  .map(
-                    (row) => {
-                        'ranking': _asInt(row['ranking'], fallback: 999999),
-                        'slug': row['slug']?.toString() ??
-                    normalizeSlug(row['tecnologia']?.toString() ?? ''),
-                        'tecnologia': row['tecnologia']?.toString() ?? '',
-                        'trend_score': _asDouble(row['trend_score'], fallback: 0.0),
-                        'fuentes': _asInt(row['fuentes'], fallback: 0),
-                'github_score': _asDouble(row['github_score'], fallback: 0.0),
-                'so_score': _asDouble(row['so_score'], fallback: 0.0),
-                'reddit_score': _asDouble(row['reddit_score'], fallback: 0.0),
-                'score_prev': _tryDouble(row['score_prev']),
-                'delta_score': _tryDouble(row['delta_score']),
-                'ranking_prev': _tryInt(row['ranking_prev']),
-                'delta_ranking': _tryInt(row['delta_ranking']),
-                'available_source_codes':
-                    _toStringList(row['available_source_codes'])
-                        .map((code) => code.toUpperCase())
-                        .toList(),
-              },
-            )
-            .where((row) => (row['tecnologia']?.toString().isNotEmpty ?? false))
-            .take(topN)
-            .toList();
+      final topRows = (latestSnapshotMap['top_10'] as List?) ?? const [];
+      final bridgeItems = topRows
+          .whereType<Map>()
+          .map(
+            (row) => {
+              'ranking': _asInt(row['ranking'], fallback: 999999),
+              'slug':
+                  row['slug']?.toString() ??
+                  normalizeSlug(row['tecnologia']?.toString() ?? ''),
+              'tecnologia': row['tecnologia']?.toString() ?? '',
+              'trend_score': _asDouble(row['trend_score'], fallback: 0.0),
+              'fuentes': _asInt(row['fuentes'], fallback: 0),
+              'github_score': _asDouble(row['github_score'], fallback: 0.0),
+              'so_score': _asDouble(row['so_score'], fallback: 0.0),
+              'reddit_score': _asDouble(row['reddit_score'], fallback: 0.0),
+              'score_prev': _tryDouble(row['score_prev']),
+              'delta_score': _tryDouble(row['delta_score']),
+              'ranking_prev': _tryInt(row['ranking_prev']),
+              'delta_ranking': _tryInt(row['delta_ranking']),
+              'available_source_codes': _toStringList(
+                row['available_source_codes'],
+              ).map((code) => code.toUpperCase()).toList(),
+            },
+          )
+          .where((row) => (row['tecnologia']?.toString().isNotEmpty ?? false))
+          .take(topN)
+          .toList();
 
-        if (bridgeItems.isNotEmpty) {
-          return {
-            'source': 'bridge_json',
-            'snapshotCount': rawSnapshots.length,
-            'items': bridgeItems,
-            'latestSnapshotDate': latestDate,
-            'previousSnapshotDate': previousDate,
-          };
-        }
-      } catch (e) {
-        _debugLog('[CsvService] Bridge JSON fallback to CSV: $e');
+      if (bridgeItems.isNotEmpty) {
+        return {
+          'source': 'bridge_json',
+          'snapshotCount': rawSnapshots.length,
+          'items': bridgeItems,
+          'latestSnapshotDate': latestDate,
+          'previousSnapshotDate': previousDate,
+        };
       }
-
-      return {
-        'source': 'csv_fallback',
-        'snapshotCount': csvTop.isEmpty ? 0 : 1,
-        'items': csvTop,
-      };
+    } catch (e) {
+      _debugLog('[CsvService] Bridge JSON fallback to CSV: $e');
     }
+
+    return {
+      'source': 'csv_fallback',
+      'snapshotCount': csvTop.isEmpty ? 0 : 1,
+      'items': csvTop,
+    };
   }
+}

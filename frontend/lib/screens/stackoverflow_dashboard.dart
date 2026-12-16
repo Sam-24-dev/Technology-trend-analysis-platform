@@ -45,6 +45,7 @@ class _StackOverflowDashboardState
   StackOverflowTrendsHistoryModel? tendenciasHistory;
 
   bool isLoading = true;
+  int _loadGeneration = 0;
   bool isDegraded = false;
   String? degradedMessage;
   String? errorMessage;
@@ -63,14 +64,24 @@ class _StackOverflowDashboardState
   void initState() {
     super.initState();
     _loadAllData();
+    ref.listenManual(stackoverflowDashboardProvider, (previous, next) {
+      if (next.isLoading) {
+        ++_loadGeneration;
+        setState(() => isLoading = true);
+      } else {
+        _loadAllData();
+      }
+    });
   }
 
   Future<void> _loadAllData() async {
+    final generation = ++_loadGeneration;
+    if (mounted) setState(() => isLoading = true);
     try {
       final DataLoadState<StackOverflowDashboardData> state = await ref.read(
         stackoverflowDashboardProvider.future,
       );
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         return;
       }
 
@@ -116,7 +127,7 @@ class _StackOverflowDashboardState
         isLoading = false;
       });
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         return;
       }
       setState(() {
@@ -419,11 +430,20 @@ class _StackOverflowDashboardState
           children: const <Widget>[
             SkeletonLine(width: 160, height: 16),
             SizedBox(height: 16),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
             SizedBox(height: 12),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
             SizedBox(height: 12),
-            SkeletonBox(height: 64, borderRadius: BorderRadius.all(Radius.circular(12))),
+            SkeletonBox(
+              height: 64,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
           ],
         ),
       ),
@@ -435,23 +455,13 @@ class _StackOverflowDashboardState
     if (metric == _StackVolumeMetric.variacion) {
       return const ChartLegend(
         items: <ChartLegendItemData>[
-          ChartLegendItemData(
-            label: 'Crecimiento',
-            color: Color(0xFF059669),
-          ),
-          ChartLegendItemData(
-            label: 'Caida',
-            color: Color(0xFFDC2626),
-          ),
-          ChartLegendItemData(
-            label: 'Sin cambio',
-            color: Color(0xFF64748B),
-          ),
+          ChartLegendItemData(label: 'Crecimiento', color: Color(0xFF059669)),
+          ChartLegendItemData(label: 'Caida', color: Color(0xFFDC2626)),
+          ChartLegendItemData(label: 'Sin cambio', color: Color(0xFF64748B)),
         ],
       );
     }
-    final String label =
-        metric == _StackVolumeMetric.participacion
+    final String label = metric == _StackVolumeMetric.participacion
         ? 'Barras: % participacion'
         : 'Barras: preguntas nuevas';
     return ChartLegend(
@@ -470,14 +480,8 @@ class _StackOverflowDashboardState
     if (metric == _StackAcceptanceMetric.variacion) {
       return const ChartLegend(
         items: <ChartLegendItemData>[
-          ChartLegendItemData(
-            label: 'Mejora',
-            color: Color(0xFF10B981),
-          ),
-          ChartLegendItemData(
-            label: 'Caida',
-            color: Color(0xFFEF4444),
-          ),
+          ChartLegendItemData(label: 'Mejora', color: Color(0xFF10B981)),
+          ChartLegendItemData(label: 'Caida', color: Color(0xFFEF4444)),
           ChartLegendItemData(
             label: 'Linea base',
             color: Color(0xFF94A3B8),
@@ -530,8 +534,9 @@ class _StackOverflowDashboardState
   Widget _buildInsightsSection(double _) {
     final Map<String, Object?> trendInsight = _buildTrendInsight();
     final String? trendTech = trendInsight['tech'] as String?;
-    final String? trendLogo =
-        trendTech == null ? null : _resolveFrameworkLogo(trendTech);
+    final String? trendLogo = trendTech == null
+        ? null
+        : _resolveFrameworkLogo(trendTech);
     final TasaAceptacionModel? bestAcceptance = _canonicalAcceptanceLeader();
     final VolumenPreguntasModel? topVolume = _canonicalVolumeLeader();
 
@@ -554,9 +559,7 @@ class _StackOverflowDashboardState
         ),
       _InsightCardData(
         iconAsset: trendLogo,
-        iconData: trendLogo == null
-            ? trendInsight['icon'] as IconData
-            : null,
+        iconData: trendLogo == null ? trendInsight['icon'] as IconData : null,
         iconColor: trendInsight['color'] as Color,
         title: trendInsight['title'] as String,
         description: trendInsight['description'] as String,
@@ -2157,8 +2160,9 @@ class _StackOverflowDashboardState
   List<_TrendVisualSeries> _trendVisualSeries(
     StackOverflowTrendsHistoryModel trends,
   ) {
-    final List<StackOverflowTrendSeriesModel> ordered =
-        _trendSignalSeries(trends);
+    final List<StackOverflowTrendSeriesModel> ordered = _trendSignalSeries(
+      trends,
+    );
     return ordered
         .map(
           (StackOverflowTrendSeriesModel item) => _TrendVisualSeries(
@@ -2182,9 +2186,8 @@ class _StackOverflowDashboardState
           ..sort((a, b) => a.latestRank.compareTo(b.latestRank));
     return ordered
         .where(
-          (StackOverflowTrendSeriesModel item) => item.points.any(
-            (int value) => value > 0,
-          ),
+          (StackOverflowTrendSeriesModel item) =>
+              item.points.any((int value) => value > 0),
         )
         .toList();
   }
@@ -2469,8 +2472,9 @@ class _StackOverflowDashboardState
 
   Map<String, Object?> _buildTrendInsight() {
     final StackOverflowTrendsHistoryModel trends = _effectiveTrendsHistory();
-    final List<StackOverflowTrendSeriesModel> signalSeries =
-        _trendSignalSeries(trends);
+    final List<StackOverflowTrendSeriesModel> signalSeries = _trendSignalSeries(
+      trends,
+    );
 
     StackOverflowTrendSeriesModel? maxBy(
       Iterable<StackOverflowTrendSeriesModel> items,
@@ -2981,54 +2985,54 @@ class _InsightCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: card.iconColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: card.iconAsset != null
-                          ? Padding(
-                              padding: const EdgeInsets.all(6),
-                              child: Image.asset(
-                                card.iconAsset!,
-                                fit: BoxFit.contain,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: card.iconColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: card.iconAsset != null
+                            ? Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Image.asset(
+                                  card.iconAsset!,
+                                  fit: BoxFit.contain,
+                                ),
+                              )
+                            : Icon(
+                                card.iconData ?? Icons.extension_rounded,
+                                color: card.iconColor,
+                                size: 28,
                               ),
-                            )
-                          : Icon(
-                              card.iconData ?? Icons.extension_rounded,
-                              color: card.iconColor,
-                              size: 28,
-                            ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        card.title,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: card.iconColor,
-                          height: 1.25,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          card.title,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: card.iconColor,
+                            height: 1.25,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  card.description,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    color: kBodyColor,
-                    height: 1.45,
-                    fontWeight: FontWeight.w500,
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Text(
+                    card.description,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: kBodyColor,
+                      height: 1.45,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                 ],
               ),
             );
@@ -3046,7 +3050,10 @@ class _InsightCard extends StatelessWidget {
                 child: card.iconAsset != null
                     ? Padding(
                         padding: const EdgeInsets.all(6),
-                        child: Image.asset(card.iconAsset!, fit: BoxFit.contain),
+                        child: Image.asset(
+                          card.iconAsset!,
+                          fit: BoxFit.contain,
+                        ),
                       )
                     : Icon(
                         card.iconData ?? Icons.extension_rounded,

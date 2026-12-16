@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/screens/github_dashboard.dart';
 import 'package:frontend/screens/reddit_dashboard.dart';
 import 'package:frontend/screens/stackoverflow_dashboard.dart';
+import 'package:frontend/providers/app_providers.dart';
+
+import '../support/community_fixture.dart';
 
 void main() {
   Future<void> _pumpDashboard(
@@ -20,7 +23,18 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    await tester.pumpWidget(ProviderScope(child: MaterialApp(home: child)));
+    // Keep smoke timing deterministic; do not depend on filesystem asset I/O.
+    final service = CommunityFixtureService('current');
+    service.manifestPayload.remove('community_status');
+    service.manifestPayload.remove('historical_datasets');
+    service.manifestPayload.remove('trend_score_status');
+    service.manifestPayload['manifest_version'] = '1.0.0';
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [dataServiceProvider.overrideWithValue(service)],
+        child: MaterialApp(home: child),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
