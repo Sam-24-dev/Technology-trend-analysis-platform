@@ -177,13 +177,15 @@ class _StackOverflowDashboardState
     for (final StackOverflowTrendSeriesModel serie in trendHistory.series) {
       final List<double> base100 = _normalizedTrendPoints(serie);
       for (int index = 0; index < trendHistory.months.length; index++) {
-        final int value = index < serie.points.length ? serie.points[index] : 0;
+        if (index >= serie.points.length) continue;
+        final int value = serie.points[index];
         final double normalized = index < base100.length ? base100[index] : 0.0;
         csvTendencias.writeln(
           '${_csvField(serie.tecnologia)},${_csvField(trendHistory.months[index])},'
-          '$value,${_formatCsvDouble(normalized)},${serie.startValue},'
-          '${serie.endValue},${serie.absDelta},${_formatCsvDouble(serie.pctDelta)},'
-          '${_formatCsvDouble(serie.retentionPct)},${serie.latestRank}',
+          '$value,${serie.hasRelativeComparison ? _formatCsvDouble(normalized) : ''},${serie.startValue},'
+          '${serie.endValue},${serie.hasComparison ? serie.absDelta : ''},'
+          '${serie.hasRelativeComparison ? _formatCsvDouble(serie.pctDelta) : ''},'
+          '${serie.hasRelativeComparison ? _formatCsvDouble(serie.retentionPct) : ''},${serie.latestRank}',
         );
       }
     }
@@ -1046,8 +1048,13 @@ class _StackOverflowDashboardState
     final String topLabel = effectiveTop == _StackTrendTop.top3
         ? 'Top 3 (según último mes)'
         : 'Todas';
+    final bool recovery =
+        ref.read(runManifestProvider).asData?.value.data?.isRecovery == true;
+    final String period = recovery
+        ? 'Meses registrados'
+        : 'Per\u00EDodo mensual (12 meses completos)';
     return 'Vista: ${_trendViewLabel(_trendView)}   Top: $topLabel\n'
-        'Per\u00EDodo mensual (12 meses completos): $start -> $end';
+        '$period: $start -> $end';
   }
 
   String _formatUtcDate(String? raw) {
@@ -1954,9 +1961,6 @@ class _StackOverflowDashboardState
       return const Center(child: Text('No hay datos disponibles'));
     }
     final List<_TrendVisualSeries> allSeries = _trendVisualSeries(trends);
-    if (allSeries.isEmpty) {
-      return const Center(child: Text('No hay datos disponibles'));
-    }
     final _StackTrendTop effectiveTop = _normalizeTrendTop(allSeries.length);
     final List<DropdownMenuItem<_StackTrendTop>> topItems =
         _buildTrendTopMenuItems(allSeries.length);
@@ -2024,10 +2028,14 @@ class _StackOverflowDashboardState
         _buildTrendCurrentValuesSummary(visibleSeries),
         const SizedBox(height: 16),
         Expanded(
-          child: _buildTrendLineChart(
-            visibleSeries: visibleSeries,
-            months: trends.months,
-          ),
+          child: visibleSeries.isEmpty
+              ? const Center(
+                  child: Text('No hay datos comparables disponibles'),
+                )
+              : _buildTrendLineChart(
+                  visibleSeries: visibleSeries,
+                  months: trends.months,
+                ),
         ),
       ],
     );
@@ -2164,6 +2172,12 @@ class _StackOverflowDashboardState
       trends,
     );
     return ordered
+        .where(
+          (item) =>
+              item.points.isNotEmpty &&
+              (_trendView == _StackTrendView.volumenMensual ||
+                  item.hasRelativeComparison),
+        )
         .map(
           (StackOverflowTrendSeriesModel item) => _TrendVisualSeries(
             source: item,
@@ -2185,10 +2199,7 @@ class _StackOverflowDashboardState
         List<StackOverflowTrendSeriesModel>.from(trends.series)
           ..sort((a, b) => a.latestRank.compareTo(b.latestRank));
     return ordered
-        .where(
-          (StackOverflowTrendSeriesModel item) =>
-              item.points.any((int value) => value > 0),
-        )
+        .where((StackOverflowTrendSeriesModel item) => item.points.isNotEmpty)
         .toList();
   }
 
@@ -2221,11 +2232,16 @@ class _StackOverflowDashboardState
       return badges;
     }
     _TrendVisualSeries? maxBy(
-      double Function(_TrendVisualSeries series) selector,
-    ) {
-      _TrendVisualSeries current = visibleSeries.first;
+      double Function(_TrendVisualSeries series) selector, [
+      bool Function(_TrendVisualSeries series)? include,
+    ]) {
+      final candidates = visibleSeries
+          .where((series) => include?.call(series) ?? true)
+          .toList();
+      if (candidates.isEmpty) return null;
+      _TrendVisualSeries current = candidates.first;
       double currentValue = selector(current);
-      for (final _TrendVisualSeries series in visibleSeries.skip(1)) {
+      for (final _TrendVisualSeries series in candidates.skip(1)) {
         final double candidate = selector(series);
         if (candidate > currentValue) {
           current = series;
@@ -2236,11 +2252,16 @@ class _StackOverflowDashboardState
     }
 
     _TrendVisualSeries? minBy(
-      double Function(_TrendVisualSeries series) selector,
-    ) {
-      _TrendVisualSeries current = visibleSeries.first;
+      double Function(_TrendVisualSeries series) selector, [
+      bool Function(_TrendVisualSeries series)? include,
+    ]) {
+      final candidates = visibleSeries
+          .where((series) => include?.call(series) ?? true)
+          .toList();
+      if (candidates.isEmpty) return null;
+      _TrendVisualSeries current = candidates.first;
       double currentValue = selector(current);
-      for (final _TrendVisualSeries series in visibleSeries.skip(1)) {
+      for (final _TrendVisualSeries series in candidates.skip(1)) {
         final double candidate = selector(series);
         if (candidate < currentValue) {
           current = series;
@@ -2256,6 +2277,7 @@ class _StackOverflowDashboardState
       );
       final _TrendVisualSeries? largestAbsoluteDrop = minBy(
         (_TrendVisualSeries series) => series.source.absDelta.toDouble(),
+        (series) => series.source.hasComparison && series.source.absDelta < 0,
       );
       if (currentLeader != null) {
         badges.add(
@@ -2282,9 +2304,12 @@ class _StackOverflowDashboardState
     }
     final _TrendVisualSeries? bestRetention = maxBy(
       (_TrendVisualSeries series) => series.source.retentionPct,
+      (series) => series.source.hasRelativeComparison,
     );
     final _TrendVisualSeries? largestRelativeDrop = minBy(
       (_TrendVisualSeries series) => series.source.pctDelta,
+      (series) =>
+          series.source.hasRelativeComparison && series.source.pctDelta < 0,
     );
     if (bestRetention != null) {
       badges.add(
@@ -2510,7 +2535,9 @@ class _StackOverflowDashboardState
 
     if (signalSeries.isNotEmpty) {
       final StackOverflowTrendSeriesModel? largestRelativeDrop = minBy(
-        signalSeries.where((item) => item.pctDelta < 0),
+        signalSeries.where(
+          (item) => item.hasRelativeComparison && item.pctDelta < 0,
+        ),
         (item) => item.pctDelta,
       );
       if (largestRelativeDrop != null) {
@@ -2528,7 +2555,7 @@ class _StackOverflowDashboardState
       }
 
       final StackOverflowTrendSeriesModel? bestRetention = maxBy(
-        signalSeries,
+        signalSeries.where((item) => item.hasRelativeComparison),
         (item) => item.retentionPct,
       );
       if (bestRetention != null && bestRetention.retentionPct > 0) {

@@ -1165,6 +1165,7 @@ class _DynamicHomeInsights extends ConsumerWidget {
   }
 
   static String _periodLabel(RunManifestPublic? manifest) {
+    if (manifest?.isRecovery == true) return 'los registros disponibles';
     if (manifest == null) return 'los últimos 12 meses';
     final DateTime? start = DateTime.tryParse(manifest.sourceWindowStartUtc);
     final DateTime? end = DateTime.tryParse(manifest.sourceWindowEndUtc);

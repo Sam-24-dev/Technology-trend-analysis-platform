@@ -125,6 +125,24 @@ def test_confirmed_absence_and_other_attempt(api):
     assert len(check(api).artifacts) == 2
 
 
+def test_opt_in_unavailable_requires_skipped_job_and_no_presented_reddit_artifact(api):
+    api["jobs"][2]["conclusion"] = "skipped"
+    with pytest.raises(ValueError, match="Unavailable Reddit artifact was presented"):
+        admit(api["transport"], EXPECTED, "publish", reddit_status="unavailable",
+              native_ids={"aggregate": 104}, community_unavailable=True)
+    api["artifacts"] = [item for item in api["artifacts"] if not item["name"].startswith("reddit-data-")]
+    result = admit(api["transport"], EXPECTED, "publish", reddit_status="unavailable",
+                   native_ids={"aggregate": 104}, community_unavailable=True)
+    assert result.artifacts[0][1] == 104
+    with pytest.raises(ValueError, match="Unavailable Reddit native artifact was presented"):
+        admit(api["transport"], EXPECTED, "publish", reddit_status="unavailable",
+              native_ids={"aggregate": 104, "reddit": 103}, community_unavailable=True)
+    api["jobs"][2]["conclusion"] = "failure"
+    with pytest.raises(ValueError, match="Required job not admitted: reddit"):
+        admit(api["transport"], EXPECTED, "publish", reddit_status="unavailable",
+              native_ids={"aggregate": 104}, community_unavailable=True)
+
+
 @pytest.mark.parametrize("damage", ["missing", "legacy", "duplicate", "expired", "digest", "identity"])
 def test_artifact_rejections(api, damage):
     if damage == "missing":

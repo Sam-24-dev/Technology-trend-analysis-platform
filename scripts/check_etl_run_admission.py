@@ -128,13 +128,20 @@ def recheck(transport, admission):
     return admission
 
 
-def admit(transport, expected, phase, *, reddit_status=None, native_ids=None):
+def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
+          community_unavailable=False):
     """Reject legacy by default; future callers must deploy the trusted suffixed-name contract."""
     _require(phase in ("aggregate", "publish", "deploy", "history"), "Unknown phase")
-    _require(reddit_status in (None, "", "unknown", "failed", "ok"), "Unknown Reddit output")
+    _require(type(community_unavailable) is bool, "Invalid recovery selection")
+    if community_unavailable:
+        _require(phase == "publish" and reddit_status == "unavailable", "Invalid unavailable recovery")
+    else:
+        _require(reddit_status in (None, "", "unknown", "failed", "ok"), "Unknown Reddit output")
     native_ids = {} if native_ids is None else native_ids
     _require(isinstance(native_ids, dict) and all(k in JOBS and _positive(v)
                                                 for k, v in native_ids.items()), "Invalid native IDs")
+    if community_unavailable:
+        _require("reddit" not in native_ids, "Unavailable Reddit native artifact was presented")
     root, state = _run(transport, expected, phase)
     jobs = _collection(transport, f"{root}/attempts/{expected.attempt}/jobs", "jobs")
     by_name = {}
@@ -151,7 +158,7 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None):
         required += ("publish",)
     for source in required:
         job = by_name.get(JOBS[source], {})
-        conclusions = ("success", "failure", "timed_out") if source == "reddit" else ("success",)
+        conclusions = (("skipped",) if community_unavailable else ("success", "failure", "timed_out")) if source == "reddit" else ("success",)
         _require(job.get("status") == "completed" and job.get("conclusion") in conclusions,
                  f"Required job not admitted: {source}")
     reddit_ok = by_name[JOBS["reddit"]]["conclusion"] == "success"
@@ -159,6 +166,9 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None):
     artifacts = _collection(transport, f"{root}/artifacts", "artifacts")
     _require(all(isinstance(a.get("name"), str) for a in artifacts)
              and len({a["name"] for a in artifacts}) == len(artifacts), "Invalid or duplicate artifact name")
+    if community_unavailable:
+        _require(not any(a["name"] == f"reddit-data-{expected.run_id}-{expected.attempt}"
+                         for a in artifacts), "Unavailable Reddit artifact was presented")
     selected = []
     sources = ("github", "stackoverflow", "reddit") if phase == "aggregate" else ("aggregate",)
     remote = False

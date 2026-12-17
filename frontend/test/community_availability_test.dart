@@ -40,7 +40,85 @@ class _PendingCoreService extends CommunityFixtureService {
   }
 }
 
+class _DelayedSnapshotService extends CommunityFixtureService {
+  final firstRead = Completer<void>();
+  final release = Completer<void>();
+  bool delay = true;
+  _DelayedSnapshotService() : super('unavailable');
+
+  @override
+  Future<List<Map<String, dynamic>>> loadCsvRows(String path) async {
+    final result = await super.loadCsvRows(path);
+    if (delay) {
+      if (!firstRead.isCompleted) firstRead.complete();
+      await release.future;
+    }
+    return result;
+  }
+}
+
 void main() {
+  test(
+    'late old core response cannot replace the newer manifest snapshot',
+    () async {
+      final service = _DelayedSnapshotService();
+      service.repositoryCount = 42;
+      service.questionCount = 12;
+      service.delay = false;
+      final container = ProviderContainer(
+        overrides: [dataServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      await container.read(runManifestProvider.future);
+      expect(
+        (await container.read(
+          githubDashboardProvider.future,
+        )).data!.lenguajes.first.reposCount,
+        42,
+      );
+      expect(
+        (await container.read(
+          stackoverflowDashboardProvider.future,
+        )).data!.volumen.first.preguntas,
+        12,
+      );
+      service.delay = true;
+      container.invalidate(githubDashboardProvider);
+      final oldGithub = container.read(githubDashboardProvider.future);
+      await service.firstRead.future.timeout(const Duration(seconds: 5));
+      service.delay = false;
+      service.repositoryCount = 84;
+      service.questionCount = 24;
+      service.manifestPayload = recoveryFixture('unavailable');
+      service.manifestPayload['generated_at_utc'] = '2026-12-15T10:00:00Z';
+      container.invalidate(runManifestProvider);
+      await container.read(runManifestProvider.future);
+      expect(
+        (await container.read(
+          githubDashboardProvider.future,
+        )).data!.lenguajes.first.reposCount,
+        84,
+      );
+      expect(
+        (await container.read(
+          stackoverflowDashboardProvider.future,
+        )).data!.volumen.first.preguntas,
+        24,
+      );
+      service.release.complete();
+      await oldGithub;
+      expect(
+        (await container.read(
+          githubDashboardProvider.future,
+        )).data!.lenguajes.first.reposCount,
+        84,
+      );
+      expect(
+        service.calls.where((x) => x.contains('reddit') || x.contains('score')),
+        isEmpty,
+      );
+    },
+  );
   test(
     'initial metadata completion preserves outstanding core futures',
     () async {

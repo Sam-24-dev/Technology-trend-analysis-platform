@@ -2,6 +2,9 @@ const String kAnalysisPeriodFallbackLabel =
     'Per\u00EDodo de an\u00E1lisis: \u00FAltimos 12 meses';
 
 String buildAnalysisPeriodLabel(RunManifestPublic? manifest) {
+  if (manifest?.isRecovery == true) {
+    return 'Período de análisis no acreditado';
+  }
   if (manifest == null) {
     return kAnalysisPeriodFallbackLabel;
   }

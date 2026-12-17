@@ -901,7 +901,7 @@ def _build_github_languages_summary(languages):
     return summary
 
 
-def build_github_languages_public(project_root):
+def build_github_languages_public(project_root, *, recovery_source_updated_at_utc=None):
     """Construye payload pÃºblico para lenguajes de GitHub."""
     csv_path, source_mode = _resolve_github_languages_source(project_root)
     payload = {
@@ -925,12 +925,18 @@ def build_github_languages_public(project_root):
         return payload
 
     payload["source_path"] = _to_relative_path(csv_path, project_root)
-    payload["source_updated_at_utc"] = (
-        datetime.fromtimestamp(csv_path.stat().st_mtime, tz=timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    if recovery_source_updated_at_utc is None:
+        payload["source_updated_at_utc"] = (
+            datetime.fromtimestamp(csv_path.stat().st_mtime, tz=timezone.utc)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+    else:
+        from quality.source_freshness import parse_recovery_utc
+
+        parse_recovery_utc(recovery_source_updated_at_utc)
+        payload["source_updated_at_utc"] = recovery_source_updated_at_utc
 
     languages = []
     for _, row in dataframe.iterrows():
@@ -962,6 +968,21 @@ def build_github_languages_public(project_root):
 def _resolve_dataset_snapshot_sources(project_root, history_index, dataset_names):
     if isinstance(dataset_names, str):
         dataset_names = [dataset_names]
+    if "recovery_timestamps" in history_index:
+        from quality.source_freshness import parse_recovery_utc
+
+        timestamps = history_index["recovery_timestamps"]
+        if not isinstance(timestamps, dict):
+            raise ValueError("Invalid recovery timestamps")
+        matching = [name for name in dataset_names if name in timestamps]
+        if len(matching) != 1:
+            raise ValueError("Missing or ambiguous recovery dataset")
+        dataset = matching[0]
+        timestamp = parse_recovery_utc(timestamps[dataset])
+        path = f"datos/latest/{dataset}.csv"
+        if not (project_root / path).is_file():
+            raise ValueError("Missing recovery dataset")
+        return [{"date": timestamp.date().isoformat(), "path": path, "source_type": "latest"}]
     dataset_entries = [
         item
         for item in history_index["datasets"]
@@ -1651,6 +1672,12 @@ def _compute_so_trends_series(months, technology_label, points):
     peak_index = points.index(peak_value) if points else 0
     peak_month = months[peak_index] if points and peak_index < len(months) else None
 
+    has_comparison = (
+        len(points) >= 2
+        and len(points) == len(months)
+        and len(set(months)) == len(months)
+    )
+
     return {
         "tecnologia": technology_label,
         "points": [_safe_int(value, default=0) for value in points],
@@ -1659,6 +1686,8 @@ def _compute_so_trends_series(months, technology_label, points):
         "abs_delta": abs_delta,
         "pct_delta": pct_delta,
         "retention_pct": retention_pct,
+        "has_comparison": has_comparison,
+        "has_relative_comparison": has_comparison and start_value > 0,
         "peak_month": peak_month,
         "peak_value": _safe_int(peak_value, default=0),
         "latest_rank": 0,
@@ -1720,6 +1749,8 @@ def _summarize_so_trends_series(item):
         "abs_delta": _safe_int(item.get("abs_delta"), default=0),
         "pct_delta": round(_safe_float(item.get("pct_delta"), default=0.0), 2),
         "retention_pct": round(_safe_float(item.get("retention_pct"), default=0.0), 2),
+        "has_comparison": item.get("has_comparison", False),
+        "has_relative_comparison": item.get("has_relative_comparison", False),
         "peak_month": item.get("peak_month"),
         "peak_value": _safe_int(item.get("peak_value"), default=0),
         "latest_rank": _safe_int(item.get("latest_rank"), default=0),
@@ -1727,6 +1758,25 @@ def _summarize_so_trends_series(item):
 
 
 def _build_so_trends_history_payload_from_series(months, series):
+    # The flags may only restrict comparisons; the original points and periods
+    # are the evidence that can establish their availability.
+    for item in series:
+        points = item.get("points")
+        comparable = (
+            isinstance(points, list)
+            and len(points) >= 2
+            and len(points) == len(months)
+            and len(set(months)) == len(months)
+            and item.get("has_comparison", True) is True
+        )
+        relative = (
+            comparable
+            and _safe_int(points[0], default=0) > 0
+            and item.get("has_relative_comparison", True) is True
+        )
+        item["has_comparison"] = comparable
+        item["has_relative_comparison"] = relative
+
     ranking = sorted(
         series,
         key=lambda item: (
@@ -1745,9 +1795,9 @@ def _build_so_trends_history_payload_from_series(months, series):
         ),
     )
 
-    current_leader = series[0] if series else None
+    current_leader = next((item for item in series if item.get("points")), None)
     best_retention = max(
-        series,
+        (item for item in series if item["has_relative_comparison"]),
         key=lambda item: (
             _safe_float(item.get("retention_pct"), default=0.0),
             _safe_int(item.get("end_value"), default=0),
@@ -1756,10 +1806,12 @@ def _build_so_trends_history_payload_from_series(months, series):
         default=None,
     )
     relative_drop_candidates = [
-        item for item in series if _safe_float(item.get("pct_delta"), default=0.0) < 0
+        item for item in series
+        if item["has_relative_comparison"] and _safe_float(item.get("pct_delta"), default=0.0) < 0
     ]
     absolute_drop_candidates = [
-        item for item in series if _safe_int(item.get("abs_delta"), default=0) < 0
+        item for item in series
+        if item["has_comparison"] and _safe_int(item.get("abs_delta"), default=0) < 0
     ]
     largest_relative_drop = min(
         relative_drop_candidates,
