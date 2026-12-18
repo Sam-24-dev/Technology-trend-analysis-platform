@@ -108,10 +108,20 @@ jobs:
               env.update(HOME=str(temp/'home'),USERPROFILE=str(temp/'home'),LOCALAPPDATA=str(temp/'local'),APPDATA=str(temp/'local'),TEMP=str(temp/'tmp'),TMP=str(temp/'tmp'),TMPDIR=str(temp/'tmp'),GIT_ALLOW_PROTOCOL='file',GIT_TERMINAL_PROMPT='0',PYTHONDONTWRITEBYTECODE='1',PYTHONUTF8='1',PIP_NO_CACHE_DIR='1',PIP_DISABLE_PIP_VERSION_CHECK='1')
               presence=('SYSTEMROOT','WINDIR','SYSTEMDRIVE','PSMODULEPATH','USERNAME','COMSPEC','PATH','TEMP','TMP','TMPDIR','LOCALAPPDATA','USERPROFILE','PYTHONUTF8')
               lines.append('- Test environment presence: '+', '.join(k+'='+('present' if k in env else 'absent') for k in presence))
-              ps=run(['powershell.exe','-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('PS_VERSION=' + $PSVersionTable.PSVersion.ToString()); [Console]::WriteLine('PS_POLICY=' + (Get-ExecutionPolicy).ToString())"],env=env,timeout=20)
-              for line in ps.stdout.splitlines():
-                  if re.fullmatch(r'PS_VERSION=[0-9.]+|PS_POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line): lines.append('- '+line)
-              lines.append(f'- PowerShell diagnostic exit: `{ps.returncode}`')
+              ps_command=['powershell.exe','-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('PS_VERSION=' + $PSVersionTable.PSVersion.ToString()); [Console]::WriteLine('PS_POLICY=' + (Get-ExecutionPolicy).ToString())"]
+              variants=[('original',()),('systemdrive',('SYSTEMDRIVE',)),('modulepath',('PSMODULEPATH',)),('username',('USERNAME',)),('combined',('SYSTEMDRIVE','PSMODULEPATH','USERNAME'))]
+              for name,keys in variants:
+                  probe_env=dict(env)
+                  for key in keys:
+                      if key in os.environ: probe_env[key]=os.environ[key]
+                  try:
+                      ps=run(ps_command,env=probe_env,timeout=12)
+                      lines.append(f'- PowerShell probe {name}: exit={ps.returncode}')
+                      if name=='combined':
+                          for line in ps.stdout.splitlines():
+                              if re.fullmatch(r'PS_VERSION=[0-9.]+|PS_POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line): lines.append('- '+line)
+                  except subprocess.TimeoutExpired:
+                      lines.append(f'- PowerShell probe {name}: TIMEOUT')
               install=run([sys.executable,'-m','pip','install','--no-cache-dir','--index-url','https://pypi.org/simple','-r',str(workspace/'backend/requirements.lock'),'detect-secrets==1.5.0'],env=env,timeout=600)
               if install.returncode: raise RuntimeError('Dependency setup failed')
               check=run([sys.executable,'-m','pip','check'],env=env)
