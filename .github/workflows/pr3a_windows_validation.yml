@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   windows-validation:
-    runs-on: windows-2025
+    runs-on: windows-2022
     env:
       EXPECTED_SHA_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/3dd8849e1d42187d0595e9b3516c994f4580178c
       EXPECTED_BASE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/2937e9a675525a85c34e64a1a0587c2063d55f07
@@ -115,7 +115,8 @@ jobs:
               fixture=temp/'probe.ps1'; fixture.write_text("[Console]::WriteLine('BEFORE'); [Console]::WriteLine('AFTER')\n",encoding='ascii')
               module=temp/'probe.psm1'; module.write_text("$x = 1\n",encoding='ascii')
               quoted=str(module).replace("'","''")
-              probes=[('policy',['-Command',"[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -ErrorAction Stop; [Console]::WriteLine('POLICY=' + $p); [Console]::WriteLine('AFTER')"]),('module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+quoted+"' -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('file',['-File',str(fixture)])]
+              real_module=str(workspace/'automation'/'reddit_output_transaction.psm1').replace("'","''")
+              probes=[('policy',['-Command',"[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -ErrorAction Stop; [Console]::WriteLine('POLICY=' + $p); [Console]::WriteLine('AFTER')"]),('module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+quoted+"' -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('security',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('management',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Management -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('real_module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('file',['-File',str(fixture)])]
               successful=[]
               for name,stdin_value in [('inherited',None),('devnull',subprocess.DEVNULL)]:
                   passed=True
