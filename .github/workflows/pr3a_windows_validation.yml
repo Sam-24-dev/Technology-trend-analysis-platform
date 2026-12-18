@@ -12,6 +12,7 @@ jobs:
     runs-on: windows-2025
     env:
       EXPECTED_SHA_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/3dd8849e1d42187d0595e9b3516c994f4580178c
+      EXPECTED_BASE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/2937e9a675525a85c34e64a1a0587c2063d55f07
       EXPECTED_TREE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/trees/d507b86b53b8101fa0be84be6f50e1c71758a46e
     timeout-minutes: 60
     defaults:
@@ -31,129 +32,120 @@ jobs:
               return match.group(1)
           sha = object_id(os.environ['EXPECTED_SHA_URL'], 'commits')
           tree = object_id(os.environ['EXPECTED_TREE_URL'], 'trees')
+          base = object_id(os.environ['EXPECTED_BASE_URL'], 'commits')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write(f'sha={sha}\ntree={tree}\n')
+              output.write(f'sha={sha}\ntree={tree}\nbase={base}\n')
       - name: Checkout exact candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ steps.identity.outputs.sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Checkout exact base for comparison
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ steps.identity.outputs.base }}
+          path: base-snapshot
+          fetch-depth: 1
+          persist-credentials: false
       - name: Set up Python 3.11
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.11'
-      - name: Validate candidate and report sanitized results
+      - name: Compare focused failures safely
         run: |
-          import hashlib, importlib.metadata as md, json, os, platform, re, subprocess, sys, time
+          import hashlib, importlib.metadata as md, os, platform, re, subprocess, sys, time
           from pathlib import Path
           from xml.etree import ElementTree as ET
 
-          def object_id(value, kind):
-              prefix = 'https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/'
-              match = re.fullmatch(re.escape(prefix + kind + '/') + r'([0-9a-f]{40})', value, flags=re.ASCII)
-              if not match:
-                  raise ValueError('Invalid public Git object identity')
-              return match.group(1)
-          EXPECTED_SHA = object_id(os.environ['EXPECTED_SHA_URL'], 'commits')
-          EXPECTED_TREE = object_id(os.environ['EXPECTED_TREE_URL'], 'trees')
-          PENDING = ["tests/test_download_valid_aggregate_artifact.py::test_script_can_run_as_file_for_help","tests/test_generate_run_manifest.py::test_direct_generator_matches_weekly_workflow_without_repository_imports","tests/test_generate_run_manifest.py::test_freshness_guard_entry_points[file]","tests/test_generate_run_manifest.py::test_freshness_guard_entry_points[import]","tests/test_generate_run_manifest.py::test_freshness_guard_entry_points[module]","tests/test_generate_run_manifest.py::test_manifest_validation_with_only_backend_importable[current]","tests/test_generate_run_manifest.py::test_manifest_validation_with_only_backend_importable[historical]","tests/test_generate_run_manifest.py::test_manifest_validation_with_only_backend_importable[legacy]","tests/test_generate_run_manifest.py::test_manifest_validation_with_only_backend_importable[unavailable]","tests/test_local_reddit_runner.py::test_guarded_runner_skips_before_state_or_main_when_named_lock_is_held","tests/test_local_reddit_runner.py::test_output_transaction_rolls_back_mixed_post_sync_outputs","tests/test_local_reddit_runner.py::test_prepublication_failure_executes_rollback_without_publication","tests/test_local_reddit_runner.py::test_runner_dirty_preflight_preserves_existing_bytes_and_stops_before_mutation[empty_ignored_root]","tests/test_local_reddit_runner.py::test_runner_dirty_preflight_preserves_existing_bytes_and_stops_before_mutation[ignored]","tests/test_local_reddit_runner.py::test_runner_dirty_preflight_preserves_existing_bytes_and_stops_before_mutation[tracked]","tests/test_reddit_isolated_producer.py::test_isolated_extraction_never_restores_producer_outputs[extract_failure]","tests/test_reddit_isolated_producer.py::test_isolated_extraction_never_restores_producer_outputs[foreign_change]","tests/test_reddit_isolated_producer.py::test_isolated_extraction_never_restores_producer_outputs[success]","tests/test_reddit_package_admission.py::test_cli_real_fetch_binding_and_failed_gate_preserve_data[False-False]","tests/test_reddit_package_admission.py::test_cli_real_fetch_binding_and_failed_gate_preserve_data[False-True]","tests/test_reddit_package_admission.py::test_cli_real_fetch_binding_and_failed_gate_preserve_data[True-False]","tests/test_reddit_package_admission.py::test_cli_real_fetch_binding_and_failed_gate_preserve_data[True-True]","tests/test_reddit_package_admission.py::test_cli_success_real_clock_fetch_and_exact_head_publication[False]","tests/test_reddit_package_admission.py::test_cli_success_real_clock_fetch_and_exact_head_publication[True]","tests/test_reddit_package_consumer.py::test_duplicate_receipt_keys_fail_closed[sha256]","tests/test_reddit_producer_preparation.py::test_actual_child_assertions_reject_repository_selectors[Assert-CleanWorktree]","tests/test_reddit_producer_preparation.py::test_actual_child_assertions_reject_repository_selectors[Assert-PreparedMainSha]","tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[branch]","tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[drift]","tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[invalid]","tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[missing]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[MERGE_HEAD]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[advance]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[ahead]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[blob]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[dirty]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[diverged]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[fetch]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[ignored]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[index.lock]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[interrupt]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[intervening]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[mismatch]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[missing]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[mode]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[origin]","tests/test_reddit_producer_preparation.py::test_failures_preserve_main_files_and_report_stage[untracked]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[child]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[child_selectors]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[dependency]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[failure]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[interruption]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[missing_python]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[selectors]","tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[stderr]","tests/test_reddit_producer_preparation.py::test_preparation_rejects_changed_admission_controls[backend/reddit_source_package.py]","tests/test_reddit_producer_preparation.py::test_preparation_rejects_changed_admission_controls[scripts/check_reddit_package_admission.py]","tests/test_reddit_producer_preparation.py::test_prepares_exact_main_and_fresh_baseline[behind]","tests/test_reddit_producer_preparation.py::test_prepares_exact_main_and_fresh_baseline[crlf]","tests/test_reddit_producer_preparation.py::test_prepares_exact_main_and_fresh_baseline[equal]","tests/test_reddit_producer_preparation.py::test_prepares_exact_main_and_fresh_baseline[tracking_ref]","tests/test_reddit_producer_preparation.py::test_real_other_branch_fetch_cannot_replace_frozen_main","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[GIT_COMMON_DIR]","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[GIT_CONFIG_COUNT]","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[GIT_DIR]","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[GIT_INDEX_FILE]","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[GIT_OBJECT_DIRECTORY]","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[GIT_WORK_TREE]","tests/test_reddit_producer_preparation.py::test_selector_child_cannot_inspect_or_mutate_other_repository[combined]","tests/test_reddit_publication_process.py::test_prepared_sha_only_invocation_derives_window[2026-12-07T02:00:00Z-2026-12-06]","tests/test_reddit_publication_process.py::test_prepared_sha_only_invocation_derives_window[2026-12-07T06:29:59Z-2026-12-06]","tests/test_reddit_publication_process.py::test_prepared_sha_only_invocation_derives_window[2026-12-07T06:30:00Z-None]","tests/test_reddit_publication_process.py::test_process_captures_outputs_and_exit","tests/test_reddit_publication_process.py::test_real_helper_timeout_stops_descendant","tests/test_reddit_publication_process.py::test_suspended_operation_is_not_started[assignment]","tests/test_reddit_publication_process.py::test_suspended_operation_is_not_started[cutoff]","tests/test_reddit_publication_process.py::test_unverified_cleanup_wait_is_fatal[error]","tests/test_reddit_publication_process.py::test_unverified_cleanup_wait_is_fatal[not_signaled]","tests/test_reddit_publication_process.py::test_unverified_tree_termination_is_fatal_to_remote_reconciliation[query]","tests/test_reddit_publication_process.py::test_unverified_tree_termination_is_fatal_to_remote_reconciliation[terminate]","tests/test_reddit_publication_recovery.py::test_inflight_survives_abrupt_process_exit","tests/test_reddit_publication_recovery.py::test_inflight_survives_interruption_and_blocks_only_its_window[post-interrupt]","tests/test_reddit_publication_recovery.py::test_inflight_survives_interruption_and_blocks_only_its_window[post-unknown]","tests/test_reddit_publication_recovery.py::test_inflight_survives_interruption_and_blocks_only_its_window[push-interrupt]","tests/test_reddit_publication_recovery.py::test_inflight_survives_interruption_and_blocks_only_its_window[push-unknown]","tests/test_reddit_publication_recovery.py::test_previous_window_marker_does_not_block_new_valid_package","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[ambiguous]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[at_cutoff]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[closed]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[cross_cutoff]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[expired]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[incomplete]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[normal]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[other_sha]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[pr_response_lost]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[pr_uncreated]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[push_response_lost]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[raced_branch]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[rejected]","tests/test_reddit_publication_recovery.py::test_reconcile_admitted_commit[retry_cutoff]","tests/test_reddit_publication_recovery.py::test_unknown_tree_termination_stops_reconciliation[post-query]","tests/test_reddit_publication_recovery.py::test_unknown_tree_termination_stops_reconciliation[post-terminate]","tests/test_reddit_publication_recovery.py::test_unknown_tree_termination_stops_reconciliation[push-query]","tests/test_reddit_publication_recovery.py::test_unknown_tree_termination_stops_reconciliation[push-terminate]","tests/test_reddit_source_infrastructure.py::test_secret_scan_keeps_receipt_scanned_but_exempts_only_digest_line","tests/test_reddit_source_infrastructure.py::test_secret_scan_workflow_itself_remains_scannable","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[add]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[coherent]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[commit]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[hook]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[hook_index]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[hook_package]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[index]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[pr]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[push]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[restore]","tests/test_reddit_source_package.py::test_real_local_git_publication_isolates_main[success]","tests/test_reddit_source_package.py::test_runner_receipt_and_85_percent_guard_on_fixture[700-False]","tests/test_reddit_source_package.py::test_runner_receipt_and_85_percent_guard_on_fixture[800-True]"]
-          summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
-          temp = Path(os.environ['RUNNER_TEMP']) / 'ttap3a-test'
+          NODES = ["tests/test_reddit_producer_preparation.py::test_actual_child_assertions_reject_repository_selectors[Assert-CleanWorktree]", "tests/test_reddit_producer_preparation.py::test_actual_child_assertions_reject_repository_selectors[Assert-PreparedMainSha]", "tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[branch]", "tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[drift]", "tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[invalid]", "tests/test_reddit_producer_preparation.py::test_child_rejects_unprepared_revision_before_baseline[missing]", "tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[child]", "tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[child_selectors]", "tests/test_reddit_producer_preparation.py::test_guard_holds_mutex_and_preparation_failure_cannot_mark_success[interruption]", "tests/test_reddit_publication_process.py::test_prepared_sha_only_invocation_derives_window[2026-12-07T02:00:00Z-2026-12-06]", "tests/test_reddit_publication_process.py::test_prepared_sha_only_invocation_derives_window[2026-12-07T06:29:59Z-2026-12-06]", "tests/test_reddit_publication_process.py::test_prepared_sha_only_invocation_derives_window[2026-12-07T06:30:00Z-None]"]
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          temp = Path(os.environ['RUNNER_TEMP']) / 'ttap3a-diagnostic'
           temp.mkdir(parents=True, exist_ok=False)
-          for folder in ('home', 'local', 'tmp'):
-              (temp / folder).mkdir()
-          junit = temp / 'backend.xml'
-          lines = ['## Windows validation', '']
-
-          def write_summary():
+          for name in ('home', 'local', 'tmp'):
+              (temp / name).mkdir()
+          summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
+          lines = ['## Focused Windows diagnostic']
+          def save():
               summary.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-
-          def command(args, *, env=None, timeout=300):
-              return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=timeout, check=False)
+          def run(args, *, cwd=None, env=None, timeout=300):
+              return subprocess.run(args, cwd=cwd, env=env, capture_output=True, encoding='utf-8', errors='replace', timeout=timeout, check=False)
+          def object_id(value, kind):
+              prefix='https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/'
+              match=re.fullmatch(re.escape(prefix+kind+'/')+r'([0-9a-f]{40})',value,flags=re.ASCII)
+              if not match: raise ValueError('Invalid Git identity')
+              return match.group(1)
+          def detail(text):
+              findings=[]
+              for label,pattern in (
+                  ('exception',r'\b(UnicodeDecodeError|UnicodeEncodeError|AssertionError|TimeoutExpired|FileNotFoundError|PermissionError|CalledProcessError|OSError|RuntimeError|ValueError)\b'),
+                  ('file_line',r'\b(test_reddit_producer_preparation\.py|test_reddit_publication_process\.py):([0-9]+)'),
+                  ('child_exit',r'(?:returncode|return code|exit code|returned non-zero exit status)\D{0,12}(-?\d+)'),
+                  ('codec_byte',r"'(utf-8|charmap|cp1252)' codec can't decode byte (0x[0-9a-fA-F]{2}) in position (\d+)"),
+                  ('ps_category',r'CategoryInfo\s*:\s*([A-Za-z]+)'),
+                  ('ps_id',r'FullyQualifiedErrorId\s*:\s*([A-Za-z0-9_.]+)')):
+                  for hit in re.findall(pattern,text,flags=re.IGNORECASE)[:4]:
+                      val=':'.join(hit) if isinstance(hit,tuple) else hit
+                      findings.append(label+'='+val)
+              checks=(('returncode_zero', 'assert result.returncode == 0'), ('returncode_nonzero', 'assert result.returncode != 0'), ('rejected_git_environment', 'Rejected Git environment:'), ('publication_window_closed', 'Publication window closed'), ('baseline_not_reached', 'BASELINE_REACHED=1'), ('actor_not_reached', 'ACTOR_REACHED=1'))
+              selected=[label for label,fragment in checks if fragment in text]
+              findings.append('assertion=' + (','.join(selected) if selected else 'unavailable'))
+              return ', '.join(dict.fromkeys(findings))
 
           try:
-              sha = command(['git', 'rev-parse', 'HEAD'])
-              tree = command(['git', 'rev-parse', 'HEAD^{tree}'])
-              if sha.returncode or tree.returncode or sha.stdout.strip() != EXPECTED_SHA or tree.stdout.strip() != EXPECTED_TREE:
-                  raise RuntimeError('Candidate identity mismatch')
-              lines += [f'- Candidate SHA: `{EXPECTED_SHA}`', f'- Candidate tree: `{EXPECTED_TREE}`',
-                        f'- Python: `{platform.python_version()}`', f'- Platform: `{platform.system()} {platform.release()}`']
-              if sys.version_info[:2] != (3, 11) or platform.system() != 'Windows':
-                  raise RuntimeError('Unexpected runtime')
-              allowed = ('SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'PROGRAMDATA', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE')
-              pip_env = {key: os.environ[key] for key in allowed if key in os.environ}
-              pip_env.update(HOME=str(temp/'home'), USERPROFILE=str(temp/'home'), LOCALAPPDATA=str(temp/'local'),
-                             APPDATA=str(temp/'local'), TEMP=str(temp/'tmp'), TMP=str(temp/'tmp'),
-                             PIP_NO_CACHE_DIR='1', PIP_DISABLE_PIP_VERSION_CHECK='1')
-              installation = command([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', '--index-url',
-                                      'https://pypi.org/simple', '-r', 'backend/requirements.lock',
-                                      'detect-secrets==1.5.0'], env=pip_env, timeout=600)
-              if installation.returncode:
-                  raise RuntimeError('Dependency installation failed')
-              check = command([sys.executable, '-m', 'pip', 'check'], env=pip_env)
-              pins = []
-              for line in Path('backend/requirements.lock').read_text(encoding='utf-8').splitlines():
-                  match = re.fullmatch(r'([A-Za-z0-9_.-]+)==([^\s;#]+)', line.strip())
-                  if match:
-                      pins.append(match.groups())
-              if check.returncode or len(pins) != 29 or any(md.version(name) != version for name, version in pins):
-                  raise RuntimeError('Dependency pin or pip check failed')
-              if md.version('detect-secrets') != '1.5.0':
-                  raise RuntimeError('Wrong scanner version')
-              env = {key: os.environ[key] for key in allowed if key in os.environ}
-              env.update(HOME=str(temp/'home'), USERPROFILE=str(temp/'home'), LOCALAPPDATA=str(temp/'local'),
-                         APPDATA=str(temp/'local'), TEMP=str(temp/'tmp'), TMP=str(temp/'tmp'),
-                         TMPDIR=str(temp/'tmp'), GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0',
-                         PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1', PIP_NO_CACHE_DIR='1')
-              start = time.monotonic()
-              try:
-                  result = command([sys.executable, '-m', 'pytest', 'tests/', '-ra', '--junitxml='+str(junit),
-                                    '--basetemp='+str(temp/'pytest')], env=env, timeout=2100)
-              except subprocess.TimeoutExpired:
-                  lines += [f'- Duration: `{time.monotonic() - start:.2f}s`', '- Pytest exit: `TIMEOUT`']
-                  write_summary()
-                  raise SystemExit(1)
-              elapsed = time.monotonic() - start
-              lines += [f'- Duration: `{elapsed:.2f}s`', f'- Pytest exit: `{result.returncode}`']
-              if not junit.is_file():
-                  raise RuntimeError('JUnit report unavailable')
-              raw = junit.read_bytes()
-              lines.append(f'- JUnit SHA-256: `{hashlib.sha256(raw).hexdigest()}`')
-              root = ET.fromstring(raw)
-              cases = root.findall('.//testcase')
-              counts = {'passed': 0, 'failed': 0, 'errors': 0, 'skipped': 0}
-              statuses = {}
-              issues = []
-              for case in cases:
-                  category = 'passed'
-                  for element, label in (('error','errors'), ('failure','failed'), ('skipped','skipped')):
-                      if case.find(element) is not None:
-                          category = label
-                          break
-                  counts[category] += 1
-                  parts = case.get('classname','').split('.')
-                  if len(parts) >= 2 and parts[0] == 'tests':
-                      node = '/'.join(parts[:2])+'.py'+''.join('::'+p for p in parts[2:])+'::'+case.get('name','')
-                      statuses[node] = category
-                      if category != 'passed':
-                          issues.append((category,node))
-              suite_count = sum(int(s.get('tests','0')) for s in root.findall('.//testsuite'))
-              lines += [f'- Collected/reported: `{suite_count}`', f'- Passed: `{counts["passed"]}`',
-                        f'- Failed: `{counts["failed"]}`', f'- Errors: `{counts["errors"]}`', f'- Skipped: `{counts["skipped"]}`']
-              if len(PENDING) != 119 or len(set(PENDING)) != 119:
-                  raise RuntimeError('Pending inventory invalid')
-              matched = sum(statuses.get(node)=='passed' for node in PENDING)
-              pending_issues = [(statuses.get(node,'missing'),node) for node in PENDING if statuses.get(node)!='passed']
-              lines += [f'- Previously pending passed: `{matched}/119`']
-              for category,node in issues + [('pending-'+c,n) for c,n in pending_issues if c == 'missing']:
-                  safe = re.sub(r'[^A-Za-z0-9_./:\[\],=+\\ -]', '?', node)[:240]
-                  lines.append(f'- {category}: `{safe}`')
-              write_summary()
-              if (result.returncode or counts['failed'] or counts['errors'] or counts['skipped']
-                  or suite_count != 899 or len(cases) != 899 or len(statuses) != 899 or matched != 119):
-                  raise SystemExit(result.returncode or 1)
+              sha=object_id(os.environ['EXPECTED_SHA_URL'],'commits'); tree=object_id(os.environ['EXPECTED_TREE_URL'],'trees')
+              base=object_id(os.environ['EXPECTED_BASE_URL'],'commits')
+              for label,path,expected in [('candidate',workspace,sha),('base',workspace/'base-snapshot',base)]:
+                  c=run(['git','rev-parse','HEAD'],cwd=path)
+                  if c.returncode or c.stdout.strip()!=expected: raise ValueError('Git identity mismatch')
+              c=run(['git','rev-parse','HEAD^{tree}'],cwd=workspace)
+              if c.returncode or c.stdout.strip()!=tree: raise ValueError('Candidate tree mismatch')
+              lines.extend([f'- Candidate SHA: `{sha}`',f'- Candidate tree: `{tree}`',f'- Base SHA: `{base}`',f'- Python: `{platform.python_version()}`',f'- Platform: `{platform.system()} {platform.release()}`'])
+              allowed=('SYSTEMROOT','WINDIR','COMSPEC','PATH','PATHEXT','PROGRAMDATA','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE')
+              env={k:os.environ[k] for k in allowed if k in os.environ}
+              env.update(HOME=str(temp/'home'),USERPROFILE=str(temp/'home'),LOCALAPPDATA=str(temp/'local'),APPDATA=str(temp/'local'),TEMP=str(temp/'tmp'),TMP=str(temp/'tmp'),TMPDIR=str(temp/'tmp'),GIT_ALLOW_PROTOCOL='file',GIT_TERMINAL_PROMPT='0',PYTHONDONTWRITEBYTECODE='1',PYTHONUTF8='1',PIP_NO_CACHE_DIR='1',PIP_DISABLE_PIP_VERSION_CHECK='1')
+              presence=('SYSTEMROOT','WINDIR','SYSTEMDRIVE','PSMODULEPATH','USERNAME','COMSPEC','PATH','TEMP','TMP','TMPDIR','LOCALAPPDATA','USERPROFILE','PYTHONUTF8')
+              lines.append('- Test environment presence: '+', '.join(k+'='+('present' if k in env else 'absent') for k in presence))
+              ps=run(['powershell.exe','-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('PS_VERSION=' + $PSVersionTable.PSVersion.ToString()); [Console]::WriteLine('PS_POLICY=' + (Get-ExecutionPolicy).ToString())"],env=env,timeout=20)
+              for line in ps.stdout.splitlines():
+                  if re.fullmatch(r'PS_VERSION=[0-9.]+|PS_POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line): lines.append('- '+line)
+              lines.append(f'- PowerShell diagnostic exit: `{ps.returncode}`')
+              install=run([sys.executable,'-m','pip','install','--no-cache-dir','--index-url','https://pypi.org/simple','-r',str(workspace/'backend/requirements.lock'),'detect-secrets==1.5.0'],env=env,timeout=600)
+              if install.returncode: raise RuntimeError('Dependency setup failed')
+              check=run([sys.executable,'-m','pip','check'],env=env)
+              pins=[]
+              for line in (workspace/'backend/requirements.lock').read_text(encoding='utf-8').splitlines():
+                  m=re.fullmatch(r'([A-Za-z0-9_.-]+)==([^\s;#]+)',line.strip())
+                  if m: pins.append(m.groups())
+              if check.returncode or len(pins)!=29 or any(md.version(a)!=b for a,b in pins): raise RuntimeError('Lock mismatch')
+              if len(NODES)!=12 or len(set(NODES))!=12: raise ValueError('Diagnostic selection invalid')
+              failed=False
+              for label,path in [('base',workspace/'base-snapshot'),('candidate',workspace)]:
+                  arm=temp/('base-env' if label=='base' else 'cand-env')
+                  for part in ('home','local','tmp'): (arm/part).mkdir(parents=True,exist_ok=False)
+                  runenv=dict(env,HOME=str(arm/'home'),USERPROFILE=str(arm/'home'),LOCALAPPDATA=str(arm/'local'),APPDATA=str(arm/'local'),TEMP=str(arm/'tmp'),TMP=str(arm/'tmp'),TMPDIR=str(arm/'tmp'))
+                  report=temp/(label+'.xml'); tick=time.monotonic()
+                  result=run([sys.executable,'-m','pytest','-q','-p','no:cacheprovider','--tb=short','--junitxml='+str(report),'--basetemp='+str(arm/'pytest'),*NODES],cwd=path,env=runenv,timeout=900)
+                  lines.append(f'### {label}: exit={result.returncode}, duration={time.monotonic()-tick:.2f}s')
+                  if not report.exists(): lines.append('- JUnit missing'); failed=True; continue
+                  data=report.read_bytes(); lines.append('- JUnit SHA-256: `'+hashlib.sha256(data).hexdigest()+'`')
+                  cases=ET.fromstring(data).findall('.//testcase'); lines.append(f'- Reported: {len(cases)}/12')
+                  if len(cases)!=12 or result.returncode: failed=True
+                  seen=set()
+                  for item in cases:
+                      cls=item.get('classname','').split('.'); node='/'.join(cls[:2])+'.py::'+item.get('name','')
+                      if node not in NODES: lines.append('- Unexpected node ID'); failed=True; continue
+                      if node in seen: lines.append('- Duplicate node ID'); failed=True
+                      seen.add(node)
+                      status='passed'; problem=None
+                      for tag in ('error','failure','skipped'):
+                          if item.find(tag) is not None: status=tag;problem=item.find(tag);failed=True;break
+                      lines.append('- `'+node+'`: '+status)
+                      if problem is not None: lines.append('  - '+detail((problem.get('message') or '')+'\n'+(problem.text or '')))
+                  if seen != set(NODES): lines.append('- Diagnostic coverage incomplete'); failed=True
+              save()
+              raise SystemExit(1 if failed else 0)
           except Exception as exc:
-              lines.append(f'- Validation error: `{type(exc).__name__}`')
-              write_summary()
+              lines.append('- Diagnostic incomplete: '+type(exc).__name__)
+              save()
               raise SystemExit(1)
