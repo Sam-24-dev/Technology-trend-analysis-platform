@@ -117,27 +117,42 @@ jobs:
               quoted=str(module).replace("'","''")
               real_module=str(workspace/'automation'/'reddit_output_transaction.psm1').replace("'","''")
               probes=[('policy',['-Command',"[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -ErrorAction Stop; [Console]::WriteLine('POLICY=' + $p); [Console]::WriteLine('AFTER')"]),('module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+quoted+"' -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('security',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('management',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Management -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('real_module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('file',['-File',str(fixture)])]
+              windows_keys=('SYSTEMDRIVE','PSMODULEPATH','USERNAME','USERDOMAIN','COMPUTERNAME','ALLUSERSPROFILE','PROGRAMFILES','PROGRAMFILES(X86)','COMMONPROGRAMFILES')
+              drive,tail=os.path.splitdrive(str(temp/'home'))
+              environments=[('minimal',dict(env)),('windows',dict(env,HOMEDRIVE=drive,HOMEPATH=tail,**{k:os.environ[k] for k in windows_keys if k in os.environ}))]
               successful=[]
-              for name,stdin_value in [('inherited',None),('devnull',subprocess.DEVNULL)]:
-                  passed=True
-                  for kind,argv in probes:
-                      tick=time.monotonic(); output=''; outcome='TIMEOUT'; code=None
+              for env_name,probe_env in environments:
+                  for scope in ('Process','CurrentUser','LocalMachine','UserPolicy','MachinePolicy'):
+                      command="[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -Scope "+scope+" -ErrorAction Stop; [Console]::WriteLine('POLICY=' + $p); [Console]::WriteLine('AFTER')"
+                      tick=time.monotonic(); output=''; code=None
                       try:
-                          result=run([ps_path,'-NoProfile','-NonInteractive',*argv],cwd=workspace,env=env,stdin=stdin_value,timeout=12)
-                          output=result.stdout; code=result.returncode; outcome='exit='+str(code)
+                          result=run([ps_path,'-NoProfile','-NonInteractive','-Command',command],cwd=workspace,env=probe_env,stdin=subprocess.DEVNULL,timeout=8)
+                          output=result.stdout;code=result.returncode
                       except subprocess.TimeoutExpired as exc:
                           output=(exc.stdout or b'').decode('utf-8','replace') if isinstance(exc.stdout,bytes) else (exc.stdout or '')
-                      before='BEFORE' in output; after='AFTER' in output
-                      policy_valid=kind!='policy' or any(re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line) for line in output.splitlines())
-                      if code!=0 or not before or not after or not policy_valid: passed=False
-                      lines.append(f'- PowerShell {name}/{kind}: {outcome}, before={before}, after={after}, duration={time.monotonic()-tick:.2f}s')
-                      for line in output.splitlines():
-                          if re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line): lines.append('- '+name+' '+line)
+                      valid=any(re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line) for line in output.splitlines())
+                      lines.append(f'- Scope {env_name}/{scope}: '+('TIMEOUT' if code is None else 'exit='+str(code))+f', before={"BEFORE" in output}, after={"AFTER" in output}, valid={valid}, duration={time.monotonic()-tick:.2f}s')
                       save()
-                  if passed: successful.append(name)
+                  for name,stdin_value in [('inherited',None),('devnull',subprocess.DEVNULL)]:
+                      passed=True
+                      for kind,argv in probes:
+                          tick=time.monotonic(); output=''; outcome='TIMEOUT'; code=None
+                          try:
+                              result=run([ps_path,'-NoProfile','-NonInteractive',*argv],cwd=workspace,env=probe_env,stdin=stdin_value,timeout=12)
+                              output=result.stdout; code=result.returncode; outcome='exit='+str(code)
+                          except subprocess.TimeoutExpired as exc:
+                              output=(exc.stdout or b'').decode('utf-8','replace') if isinstance(exc.stdout,bytes) else (exc.stdout or '')
+                          before='BEFORE' in output; after='AFTER' in output
+                          policy_valid=kind!='policy' or any(re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line) for line in output.splitlines())
+                          if code!=0 or not before or not after or not policy_valid: passed=False
+                          lines.append(f'- PowerShell {env_name}/{name}/{kind}: {outcome}, before={before}, after={after}, duration={time.monotonic()-tick:.2f}s')
+                          for line in output.splitlines():
+                              if re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line): lines.append('- '+env_name+'/'+name+' '+line)
+                          save()
+                      if passed: successful.append((env_name,name,probe_env,stdin_value))
               if not successful: raise RuntimeError('No successful PowerShell fixture probes')
-              selected=successful[0]; test_stdin=None if selected=='inherited' else subprocess.DEVNULL
-              lines.append('- Pytest stdin variant: '+selected)
+              selected,stdin_name,env,test_stdin=successful[0]
+              lines.append('- Pytest environment variant: '+selected+' / '+stdin_name)
               install=run([sys.executable,'-m','pip','install','--no-cache-dir','--index-url','https://pypi.org/simple','-r',str(workspace/'backend/requirements.lock'),'detect-secrets==1.5.0'],env=env,timeout=600)
               if install.returncode: raise RuntimeError('Dependency setup failed')
               check=run([sys.executable,'-m','pip','check'],env=env)
@@ -152,6 +167,8 @@ jobs:
                   arm=temp/('base-env' if label=='base' else 'cand-env')
                   for part in ('home','local','tmp'): (arm/part).mkdir(parents=True,exist_ok=False)
                   runenv=dict(env,HOME=str(arm/'home'),USERPROFILE=str(arm/'home'),LOCALAPPDATA=str(arm/'local'),APPDATA=str(arm/'local'),TEMP=str(arm/'tmp'),TMP=str(arm/'tmp'),TMPDIR=str(arm/'tmp'))
+                  if 'HOMEDRIVE' in runenv:
+                      runenv['HOMEDRIVE'],runenv['HOMEPATH']=os.path.splitdrive(str(arm/'home'))
                   try:
                       arm_probe=run([ps_path,'-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('READY')"],cwd=path,env=runenv,stdin=test_stdin,timeout=12)
                   except subprocess.TimeoutExpired:
