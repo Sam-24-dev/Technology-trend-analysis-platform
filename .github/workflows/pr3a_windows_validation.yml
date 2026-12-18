@@ -138,6 +138,8 @@ jobs:
               cmd_qualified=cmd_normal.replace('Get-Date','Microsoft.PowerShell.Utility\\Get-Date').replace('Write-Output','Microsoft.PowerShell.Utility\\Write-Output').replace('Get-ChildItem','Microsoft.PowerShell.Management\\Get-ChildItem').replace('Get-ExecutionPolicy','Microsoft.PowerShell.Security\\Get-ExecutionPolicy')
               cmd_path="[Console]::WriteLine('START'); $p=[Environment]::GetEnvironmentVariable('PSModulePath'); $parts=$p.Split(';',[StringSplitOptions]::RemoveEmptyEntries); [Console]::WriteLine('PATH_COUNT='+$parts.Count); [Console]::WriteLine('CORE='+($parts -contains "+q(core)+")); [Console]::WriteLine('DONE')"
               variants=[('normal',dict(env),cmd_normal,30),('explicit',dict(env),cmd_explicit,30),('qualified',dict(env),cmd_qualified,30),('cache-cold',dict(env,PSModuleAnalysisCachePath=str(cache)),cmd_normal,40),('cache-reuse',dict(env,PSModuleAnalysisCachePath=str(cache)),cmd_normal,30),('path-original',dict(env,**({'PSMODULEPATH':original_path} if original_path else {})),cmd_path,15),('path-test',dict(env),cmd_path,15),('core-path',dict(env,PSMODULEPATH=str(core),PSModuleAnalysisCachePath=str(cache)),cmd_normal,30)]
+              alias=str(core)+r'\.'
+              variants.extend([('path-alias',dict(env,PSMODULEPATH=alias,PSModuleAnalysisCachePath=str(cache)),cmd_path,15),('core-alias',dict(env,PSMODULEPATH=alias,PSModuleAnalysisCachePath=str(cache)),cmd_normal,30)])
               def inspect_cache():
                   if not cache.is_file(): return 'absent'
                   return 'present:size='+str(cache.stat().st_size)+':sha256='+hashlib.sha256(cache.read_bytes()).hexdigest()
