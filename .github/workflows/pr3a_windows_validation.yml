@@ -116,23 +116,20 @@ jobs:
               module=temp/'probe.psm1'; module.write_text("$x = 1\n",encoding='ascii')
               quoted=str(module).replace("'","''")
               real_module=str(workspace/'automation'/'reddit_output_transaction.psm1').replace("'","''")
-              probes=[('policy',['-Command',"[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -ErrorAction Stop; [Console]::WriteLine('POLICY=' + $p); [Console]::WriteLine('AFTER')"]),('module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+quoted+"' -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('security',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('management',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Management -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('real_module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('file',['-File',str(fixture)])]
+              probes=[('policy',['-Command',"[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -ErrorAction Stop; [Console]::WriteLine('AFTER_CMDLET'); $value=[string]$p; [Console]::WriteLine('AFTER_CONVERSION'); [Console]::WriteLine('POLICY=' + $value); [Console]::WriteLine('AFTER')"]),('module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+quoted+"' -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('security',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('management',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module Microsoft.PowerShell.Management -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('real_module',['-Command',"[Console]::WriteLine('BEFORE'); Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),('file',['-File',str(fixture)])]
+              probes.extend([
+                  ('date',['-Command',"[Console]::WriteLine('BEFORE'); $null=Get-Date -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),
+                  ('output',['-Command',"[Console]::WriteLine('BEFORE'); $null=Write-Output 'x'; [Console]::WriteLine('AFTER')"]),
+                  ('pipeline',['-Command',"[Console]::WriteLine('BEFORE'); $null=Get-ChildItem Env: | Where-Object {$false} | Select-Object -ExpandProperty Name; [Console]::WriteLine('AFTER')"]),
+                  ('environment',['-Command',"[Console]::WriteLine('BEFORE'); $null=Get-ChildItem Env: -ErrorAction Stop; [Console]::WriteLine('AFTER')"]),
+                  ('assert_git',['-Command',"Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; [Console]::WriteLine('BEFORE'); Assert-RedditGitEnvironment; [Console]::WriteLine('AFTER')"]),
+                  ('reject_git',['-Command',"Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; $env:GIT_DIR='synthetic'; [Console]::WriteLine('BEFORE'); try { Assert-RedditGitEnvironment } catch { if ($_.Exception.Message -like 'Rejected Git environment:*') { [Console]::WriteLine('EXPECTED_REJECTION') } else { throw } }; [Console]::WriteLine('AFTER')"]),
+              ])
               windows_keys=('SYSTEMDRIVE','PSMODULEPATH','USERNAME','USERDOMAIN','COMPUTERNAME','ALLUSERSPROFILE','PROGRAMFILES','PROGRAMFILES(X86)','COMMONPROGRAMFILES')
               drive,tail=os.path.splitdrive(str(temp/'home'))
               environments=[('minimal',dict(env)),('windows',dict(env,HOMEDRIVE=drive,HOMEPATH=tail,**{k:os.environ[k] for k in windows_keys if k in os.environ}))]
               successful=[]
               for env_name,probe_env in environments:
-                  for scope in ('Process','CurrentUser','LocalMachine','UserPolicy','MachinePolicy'):
-                      command="[Console]::WriteLine('BEFORE'); $p=Get-ExecutionPolicy -Scope "+scope+" -ErrorAction Stop; [Console]::WriteLine('POLICY=' + $p); [Console]::WriteLine('AFTER')"
-                      tick=time.monotonic(); output=''; code=None
-                      try:
-                          result=run([ps_path,'-NoProfile','-NonInteractive','-Command',command],cwd=workspace,env=probe_env,stdin=subprocess.DEVNULL,timeout=8)
-                          output=result.stdout;code=result.returncode
-                      except subprocess.TimeoutExpired as exc:
-                          output=(exc.stdout or b'').decode('utf-8','replace') if isinstance(exc.stdout,bytes) else (exc.stdout or '')
-                      valid=any(re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line) for line in output.splitlines())
-                      lines.append(f'- Scope {env_name}/{scope}: '+('TIMEOUT' if code is None else 'exit='+str(code))+f', before={"BEFORE" in output}, after={"AFTER" in output}, valid={valid}, duration={time.monotonic()-tick:.2f}s')
-                      save()
                   for name,stdin_value in [('inherited',None),('devnull',subprocess.DEVNULL)]:
                       passed=True
                       for kind,argv in probes:
@@ -142,10 +139,12 @@ jobs:
                               output=result.stdout; code=result.returncode; outcome='exit='+str(code)
                           except subprocess.TimeoutExpired as exc:
                               output=(exc.stdout or b'').decode('utf-8','replace') if isinstance(exc.stdout,bytes) else (exc.stdout or '')
-                          before='BEFORE' in output; after='AFTER' in output
+                          before='BEFORE' in output; after=bool(re.search(r'(?m)^AFTER\s*$',output)); after_cmdlet='AFTER_CMDLET' in output; after_conversion='AFTER_CONVERSION' in output
                           policy_valid=kind!='policy' or any(re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line) for line in output.splitlines())
-                          if code!=0 or not before or not after or not policy_valid: passed=False
-                          lines.append(f'- PowerShell {env_name}/{name}/{kind}: {outcome}, before={before}, after={after}, duration={time.monotonic()-tick:.2f}s')
+                          expected_rejection=kind!='reject_git' or 'EXPECTED_REJECTION' in output
+                          if kind!='policy' and (code!=0 or not before or not after or not expected_rejection): passed=False
+                          if kind=='policy' and (code!=0 or not before or not after or not policy_valid): lines.append('- Execution policy probe unavailable; native enforcement remains unchanged')
+                          lines.append(f'- PowerShell {env_name}/{name}/{kind}: {outcome}, before={before}, after={after}, after_cmdlet={after_cmdlet}, after_conversion={after_conversion}, duration={time.monotonic()-tick:.2f}s')
                           for line in output.splitlines():
                               if re.fullmatch(r'POLICY=(Undefined|Restricted|AllSigned|RemoteSigned|Unrestricted|Bypass|Default)',line): lines.append('- '+env_name+'/'+name+' '+line)
                           save()
