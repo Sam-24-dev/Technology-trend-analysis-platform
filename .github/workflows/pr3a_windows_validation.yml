@@ -67,7 +67,9 @@ jobs:
           summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
           lines = ['## Focused Windows diagnostic']
           def save():
-              summary.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+              sanitized = '\n'.join(lines) + '\n'
+              summary.write_text(sanitized, encoding='utf-8')
+              print(sanitized, flush=True)
           def run(args, *, cwd=None, env=None, timeout=300):
               return subprocess.run(args, cwd=cwd, env=env, capture_output=True, encoding='utf-8', errors='replace', timeout=timeout, check=False)
           def object_id(value, kind):
@@ -146,6 +148,8 @@ jobs:
               save()
               raise SystemExit(1 if failed else 0)
           except Exception as exc:
-              lines.append('- Diagnostic incomplete: '+type(exc).__name__)
+              known={'Dependency setup failed','Lock mismatch','Git identity mismatch','Candidate tree mismatch','Invalid Git identity','Diagnostic selection invalid'}
+              reason=str(exc) if str(exc) in known else 'unspecified'
+              lines.append('- Diagnostic incomplete: '+type(exc).__name__+' / '+reason)
               save()
               raise SystemExit(1)
