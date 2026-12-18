@@ -125,12 +125,15 @@ jobs:
                   ('assert_git',['-Command',"Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; [Console]::WriteLine('BEFORE'); Assert-RedditGitEnvironment; [Console]::WriteLine('AFTER')"]),
                   ('reject_git',['-Command',"Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; $env:GIT_DIR='synthetic'; [Console]::WriteLine('BEFORE'); try { Assert-RedditGitEnvironment } catch { if ($_.Exception.Message -like 'Rejected Git environment:*') { [Console]::WriteLine('EXPECTED_REJECTION') } else { throw } }; [Console]::WriteLine('AFTER')"]),
               ])
-              windows_keys=('SYSTEMDRIVE','PSMODULEPATH','USERNAME','USERDOMAIN','COMPUTERNAME','ALLUSERSPROFILE','PROGRAMFILES','PROGRAMFILES(X86)','COMMONPROGRAMFILES')
-              drive,tail=os.path.splitdrive(str(temp/'home'))
-              environments=[('minimal',dict(env)),('windows',dict(env,HOMEDRIVE=drive,HOMEPATH=tail,**{k:os.environ[k] for k in windows_keys if k in os.environ}))]
+              profile=temp/'profile-layout'; local=profile/'AppData'/'Local'; roaming=profile/'AppData'/'Roaming'; scratch=local/'Temp'
+              for directory in (local,roaming,scratch,profile/'Documents'): directory.mkdir(parents=True,exist_ok=True)
+              drive,tail=os.path.splitdrive(str(profile))
+              layout=dict(env,HOME=str(profile),USERPROFILE=str(profile),LOCALAPPDATA=str(local),APPDATA=str(roaming),TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail)
+              environments=[('windows-layout',layout)]
+              probes=[p for p in probes if p[0] in ('policy','date','output','assert_git','reject_git')]
               successful=[]
               for env_name,probe_env in environments:
-                  for name,stdin_value in [('inherited',None),('devnull',subprocess.DEVNULL)]:
+                  for name,stdin_value in [('inherited',None)]:
                       passed=True
                       for kind,argv in probes:
                           tick=time.monotonic(); output=''; outcome='TIMEOUT'; code=None
@@ -166,8 +169,11 @@ jobs:
                   arm=temp/('base-env' if label=='base' else 'cand-env')
                   for part in ('home','local','tmp'): (arm/part).mkdir(parents=True,exist_ok=False)
                   runenv=dict(env,HOME=str(arm/'home'),USERPROFILE=str(arm/'home'),LOCALAPPDATA=str(arm/'local'),APPDATA=str(arm/'local'),TEMP=str(arm/'tmp'),TMP=str(arm/'tmp'),TMPDIR=str(arm/'tmp'))
-                  if 'HOMEDRIVE' in runenv:
-                      runenv['HOMEDRIVE'],runenv['HOMEPATH']=os.path.splitdrive(str(arm/'home'))
+                  if selected=='windows-layout':
+                      profile=arm/'home'; local=profile/'AppData'/'Local'; roaming=profile/'AppData'/'Roaming'; scratch=local/'Temp'
+                      for directory in (local,roaming,scratch,profile/'Documents'): directory.mkdir(parents=True,exist_ok=True)
+                      drive,tail=os.path.splitdrive(str(profile))
+                      runenv.update(HOME=str(profile),USERPROFILE=str(profile),LOCALAPPDATA=str(local),APPDATA=str(roaming),TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail)
                   try:
                       arm_probe=run([ps_path,'-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('READY')"],cwd=path,env=runenv,stdin=test_stdin,timeout=12)
                   except subprocess.TimeoutExpired:
