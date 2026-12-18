@@ -126,48 +126,12 @@ jobs:
                   ('reject_git',['-Command',"Import-Module -Name '"+real_module+"' -Force -ErrorAction Stop; $env:GIT_DIR='synthetic'; [Console]::WriteLine('BEFORE'); try { Assert-RedditGitEnvironment } catch { if ($_.Exception.Message -like 'Rejected Git environment:*') { [Console]::WriteLine('EXPECTED_REJECTION') } else { throw } }; [Console]::WriteLine('AFTER')"]),
               ])
               core=Path(env['SYSTEMROOT'])/'System32'/'WindowsPowerShell'/'v1.0'/'Modules'
-              manifests={name:core/('Microsoft.PowerShell.'+name)/('Microsoft.PowerShell.'+name+'.psd1') for name in ('Utility','Management','Security')}
-              if not all(p.is_file() for p in manifests.values()): raise RuntimeError('Core module manifest missing')
-              cache=temp/'analysis-cache.bin'
-              original_path=os.environ.get('PSMODULEPATH','')
-              lines.append('- Runner PSModulePath presence: '+('present' if original_path else 'absent'))
-              lines.append('- Test PSModulePath presence: '+('present' if 'PSMODULEPATH' in env else 'absent'))
-              def q(value): return "'"+str(value).replace("'","''")+"'"
-              cmd_normal="[Console]::WriteLine('START'); $null=Get-Date -ErrorAction Stop; [Console]::WriteLine('DATE'); $null=Write-Output 'x'; [Console]::WriteLine('OUTPUT'); $null=Get-ChildItem Env: -ErrorAction Stop; [Console]::WriteLine('MANAGEMENT'); $null=Get-ExecutionPolicy -ErrorAction Stop; [Console]::WriteLine('SECURITY'); [Console]::WriteLine('DONE')"
-              cmd_explicit="[Console]::WriteLine('START'); "+''.join("Import-Module -Name "+q(manifests[n])+" -ErrorAction Stop; [Console]::WriteLine('IMPORT_"+n.upper()+"'); " for n in ('Utility','Management','Security'))+cmd_normal.replace("[Console]::WriteLine('START'); ",'',1)
-              cmd_qualified=cmd_normal.replace('Get-Date','Microsoft.PowerShell.Utility\\Get-Date').replace('Write-Output','Microsoft.PowerShell.Utility\\Write-Output').replace('Get-ChildItem','Microsoft.PowerShell.Management\\Get-ChildItem').replace('Get-ExecutionPolicy','Microsoft.PowerShell.Security\\Get-ExecutionPolicy')
-              cmd_path="[Console]::WriteLine('START'); $p=[Environment]::GetEnvironmentVariable('PSModulePath'); $parts=$p.Split(';',[StringSplitOptions]::RemoveEmptyEntries); [Console]::WriteLine('PATH_COUNT='+$parts.Count); [Console]::WriteLine('CORE='+($parts -contains "+q(core)+")); [Console]::WriteLine('DONE')"
-              variants=[('normal',dict(env),cmd_normal,30),('explicit',dict(env),cmd_explicit,30),('qualified',dict(env),cmd_qualified,30),('cache-cold',dict(env,PSModuleAnalysisCachePath=str(cache)),cmd_normal,40),('cache-reuse',dict(env,PSModuleAnalysisCachePath=str(cache)),cmd_normal,30),('path-original',dict(env,**({'PSMODULEPATH':original_path} if original_path else {})),cmd_path,15),('path-test',dict(env),cmd_path,15),('core-path',dict(env,PSMODULEPATH=str(core),PSModuleAnalysisCachePath=str(cache)),cmd_normal,30)]
+              if not core.is_dir(): raise RuntimeError('Core module directory missing')
               alias=str(core)+r'\.'
-              variants.extend([('path-alias',dict(env,PSMODULEPATH=alias,PSModuleAnalysisCachePath=str(cache)),cmd_path,15),('core-alias',dict(env,PSMODULEPATH=alias,PSModuleAnalysisCachePath=str(cache)),cmd_normal,30)])
-              def inspect_cache():
-                  if not cache.is_file(): return 'absent'
-                  return 'present:size='+str(cache.stat().st_size)+':sha256='+hashlib.sha256(cache.read_bytes()).hexdigest()
-              for name,probe_env,command,limit in variants:
-                  if name=='cache-reuse':
-                      deadline=time.monotonic()+8
-                      while not cache.is_file() and time.monotonic()<deadline: time.sleep(.25)
-                      lines.append('- Cache before reuse probe: '+inspect_cache())
-                      if not cache.is_file():
-                          lines.append('- Cache reuse probe unavailable: cache absent')
-                          save()
-                          continue
-                  tick=time.monotonic(); output=''; code=None
-                  try:
-                      result=run([ps_path,'-NoProfile','-NonInteractive','-Command',command],cwd=workspace,env=probe_env,stdin=subprocess.DEVNULL,timeout=limit)
-                      output=result.stdout;code=result.returncode
-                  except subprocess.TimeoutExpired as exc:
-                      output=(exc.stdout or b'').decode('utf-8','replace') if isinstance(exc.stdout,bytes) else (exc.stdout or '')
-                  markers=[m for m in ('START','IMPORT_UTILITY','IMPORT_MANAGEMENT','IMPORT_SECURITY','DATE','OUTPUT','MANAGEMENT','SECURITY','DONE') if re.search(r'(?m)^'+m+r'\s*$',output)]
-                  lines.append(f'- Module probe {name}: '+('TIMEOUT' if code is None else 'exit='+str(code))+', markers='+','.join(markers)+f', duration={time.monotonic()-tick:.2f}s')
-                  for line in output.splitlines():
-                      if re.fullmatch(r'PATH_COUNT=\d+|CORE=(True|False)',line): lines.append('- '+name+' '+line)
-                  if name in ('cache-cold','cache-reuse'): lines.append('- Cache after '+name+': '+inspect_cache())
-                  save()
               profile=temp/'profile-layout'; local=profile/'AppData'/'Local'; roaming=profile/'AppData'/'Roaming'; scratch=local/'Temp'
               for directory in (local,roaming,scratch,profile/'Documents'): directory.mkdir(parents=True,exist_ok=True)
               drive,tail=os.path.splitdrive(str(profile))
-              layout=dict(env,HOME=str(profile),USERPROFILE=str(profile),LOCALAPPDATA=str(local),APPDATA=str(roaming),TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail)
+              layout=dict(env,HOME=str(profile),USERPROFILE=str(profile),LOCALAPPDATA=str(local),APPDATA=str(roaming),TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail,PSMODULEPATH=alias,PSModuleAnalysisCachePath=str(profile/'module-analysis-cache'))
               environments=[('windows-layout',layout)]
               probes=[p for p in probes if p[0] in ('policy','date','output','assert_git','reject_git')]
               successful=[]
@@ -212,7 +176,7 @@ jobs:
                       profile=arm/'home'; local=profile/'AppData'/'Local'; roaming=profile/'AppData'/'Roaming'; scratch=local/'Temp'
                       for directory in (local,roaming,scratch,profile/'Documents'): directory.mkdir(parents=True,exist_ok=True)
                       drive,tail=os.path.splitdrive(str(profile))
-                      runenv.update(HOME=str(profile),USERPROFILE=str(profile),LOCALAPPDATA=str(local),APPDATA=str(roaming),TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail)
+                      runenv.update(HOME=str(profile),USERPROFILE=str(profile),LOCALAPPDATA=str(local),APPDATA=str(roaming),TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail,PSMODULEPATH=alias,PSModuleAnalysisCachePath=str(profile/'module-analysis-cache'))
                   try:
                       arm_probe=run([ps_path,'-NoProfile','-NonInteractive','-Command',"[Console]::WriteLine('READY')"],cwd=path,env=runenv,stdin=test_stdin,timeout=12)
                   except subprocess.TimeoutExpired:
@@ -242,7 +206,7 @@ jobs:
               save()
               raise SystemExit(1 if failed else 0)
           except Exception as exc:
-              known={'Dependency setup failed','Lock mismatch','Git identity mismatch','Candidate tree mismatch','Invalid Git identity','Diagnostic selection invalid','Core module manifest missing','No successful PowerShell fixture probes','PowerShell path mismatch','Test arm PowerShell probe timed out','Test arm PowerShell probe failed'}
+              known={'Dependency setup failed','Lock mismatch','Git identity mismatch','Candidate tree mismatch','Invalid Git identity','Diagnostic selection invalid','Core module directory missing','No successful PowerShell fixture probes','PowerShell path mismatch','Test arm PowerShell probe timed out','Test arm PowerShell probe failed'}
               reason=str(exc) if str(exc) in known else 'unspecified'
               lines.append('- Diagnostic incomplete: '+type(exc).__name__+' / '+reason)
               save()
