@@ -406,6 +406,8 @@ class StackOverflowTrendSeriesModel {
   final String peakMonth;
   final int peakValue;
   final int latestRank;
+  final bool hasComparison;
+  final bool hasRelativeComparison;
 
   const StackOverflowTrendSeriesModel({
     required this.tecnologia,
@@ -418,21 +420,61 @@ class StackOverflowTrendSeriesModel {
     required this.peakMonth,
     required this.peakValue,
     required this.latestRank,
+    this.hasComparison = false,
+    this.hasRelativeComparison = false,
   });
 
-  factory StackOverflowTrendSeriesModel.fromMap(Map<String, dynamic> map) {
+  factory StackOverflowTrendSeriesModel.fromMap(
+    Map<String, dynamic> map, {
+    List<String> months = const [],
+  }) {
     final List<dynamic> rawPoints = (map['points'] as List?) ?? const [];
+    final validPoints = rawPoints.every(
+      (p) => int.tryParse('$p') != null && int.parse('$p') >= 0,
+    );
+    final List<int> points = validPoints
+        ? rawPoints.map((dynamic p) => _parseInt(p)).toList()
+        : <int>[];
+    final bool comparison =
+        validPoints &&
+        points.length >= 2 &&
+        points.length == months.length &&
+        months.toSet().length == months.length &&
+        (!map.containsKey('has_comparison') || map['has_comparison'] == true);
+    final bool relative =
+        comparison &&
+        points.first > 0 &&
+        (!map.containsKey('has_relative_comparison') ||
+            map['has_relative_comparison'] == true);
+    double consistentPercent(String key, double computed) {
+      final supplied = double.tryParse('${map[key]}');
+      return supplied != null &&
+              supplied.isFinite &&
+              (supplied - computed).abs() <= 0.011
+          ? supplied
+          : computed;
+    }
+
     return StackOverflowTrendSeriesModel(
       tecnologia: map['tecnologia']?.toString() ?? '',
-      points: rawPoints.map((dynamic point) => _parseInt(point)).toList(),
-      startValue: _parseInt(map['start_value']),
-      endValue: _parseInt(map['end_value']),
-      absDelta: _parseInt(map['abs_delta']),
-      pctDelta: _parseDouble(map['pct_delta']),
-      retentionPct: _parseDouble(map['retention_pct']),
+      points: points,
+      startValue: points.isEmpty ? 0 : points.first,
+      endValue: points.isEmpty ? 0 : points.last,
+      absDelta: points.isEmpty ? 0 : points.last - points.first,
+      pctDelta: relative
+          ? consistentPercent(
+              'pct_delta',
+              (points.last - points.first) / points.first * 100,
+            )
+          : 0,
+      retentionPct: relative
+          ? consistentPercent('retention_pct', points.last / points.first * 100)
+          : 0,
       peakMonth: map['peak_month']?.toString() ?? '',
       peakValue: _parseInt(map['peak_value']),
       latestRank: _parseInt(map['latest_rank']),
+      hasComparison: comparison,
+      hasRelativeComparison: relative,
     );
   }
 }
@@ -530,21 +572,69 @@ class StackOverflowTrendsHistoryModel {
   factory StackOverflowTrendsHistoryModel.fromMap(Map<String, dynamic> map) {
     final List<dynamic> rawSeries = (map['series'] as List?) ?? const [];
     final List<dynamic> rawMonths = (map['months'] as List?) ?? const [];
+    final List<String> months = rawMonths
+        .map((dynamic month) => month.toString())
+        .toList();
+    final List<StackOverflowTrendSeriesModel> series = rawSeries
+        .whereType<Map>()
+        .map(
+          (item) => StackOverflowTrendSeriesModel.fromMap(
+            item.cast<String, dynamic>(),
+            months: months,
+          ),
+        )
+        .toList();
+    StackOverflowTrendSeriesModel? select(
+      Iterable<StackOverflowTrendSeriesModel> candidates,
+      double Function(StackOverflowTrendSeriesModel) score,
+    ) {
+      StackOverflowTrendSeriesModel? best;
+      for (final item in candidates) {
+        if (best == null || score(item) > score(best)) best = item;
+      }
+      return best;
+    }
+
+    StackOverflowTrendSummaryEntryModel? entry(
+      StackOverflowTrendSeriesModel? item,
+    ) {
+      if (item == null) return null;
+      return StackOverflowTrendSummaryEntryModel(
+        tecnologia: item.tecnologia,
+        startValue: item.startValue,
+        endValue: item.endValue,
+        absDelta: item.absDelta,
+        pctDelta: item.pctDelta,
+        retentionPct: item.retentionPct,
+        peakMonth: item.peakMonth,
+        peakValue: item.peakValue,
+        latestRank: item.latestRank,
+      );
+    }
+
+    final relative = series.where((item) => item.hasRelativeComparison);
     return StackOverflowTrendsHistoryModel(
       sourceMode: map['source_mode']?.toString() ?? '',
       snapshotCount: _parseInt(map['snapshot_count']),
-      months: rawMonths.map((dynamic month) => month.toString()).toList(),
-      series: rawSeries
-          .whereType<Map>()
-          .map(
-            (dynamic item) => StackOverflowTrendSeriesModel.fromMap(
-              item.cast<String, dynamic>(),
-            ),
-          )
-          .toList(),
-      summary: StackOverflowTrendsHistorySummaryModel.fromMap(
-        (map['summary'] as Map?)?.cast<String, dynamic>() ??
-            const <String, dynamic>{},
+      months: months,
+      series: series,
+      summary: StackOverflowTrendsHistorySummaryModel(
+        currentLeader: entry(
+          select(
+            series.where((s) => s.points.isNotEmpty),
+            (s) => s.endValue.toDouble(),
+          ),
+        ),
+        bestRetention: entry(select(relative, (s) => s.retentionPct)),
+        largestRelativeDrop: entry(
+          select(relative.where((s) => s.pctDelta < 0), (s) => -s.pctDelta),
+        ),
+        largestAbsoluteDrop: entry(
+          select(
+            series.where((s) => s.hasComparison && s.absDelta < 0),
+            (s) => -s.absDelta.toDouble(),
+          ),
+        ),
       ),
     );
   }
@@ -591,28 +681,40 @@ class StackOverflowTrendsHistoryModel {
             peakMonth: item.peakMonth,
             peakValue: item.peakValue,
             latestRank: ranks[item.tecnologia] ?? item.latestRank,
+            hasComparison: item.hasComparison,
+            hasRelativeComparison: item.hasRelativeComparison,
           ),
         )
         .toList();
 
-    final StackOverflowTrendSeriesModel? currentLeader =
-        normalizedSeries.isEmpty
+    final currentSeries = normalizedSeries
+        .where((item) => item.points.isNotEmpty)
+        .toList();
+    final StackOverflowTrendSeriesModel? currentLeader = currentSeries.isEmpty
         ? null
-        : normalizedSeries.reduce((a, b) => a.endValue >= b.endValue ? a : b);
-    final StackOverflowTrendSeriesModel? bestRetention =
-        normalizedSeries.isEmpty
+        : currentSeries.reduce((a, b) => a.endValue >= b.endValue ? a : b);
+    final relativeSeries = normalizedSeries
+        .where((item) => item.hasRelativeComparison)
+        .toList();
+    final absoluteDrops = normalizedSeries
+        .where((item) => item.hasComparison && item.absDelta < 0)
+        .toList();
+    final relativeDrops = relativeSeries
+        .where((item) => item.pctDelta < 0)
+        .toList();
+    final StackOverflowTrendSeriesModel? bestRetention = relativeSeries.isEmpty
         ? null
-        : normalizedSeries.reduce(
+        : relativeSeries.reduce(
             (a, b) => a.retentionPct >= b.retentionPct ? a : b,
           );
     final StackOverflowTrendSeriesModel? largestRelativeDrop =
-        normalizedSeries.isEmpty
+        relativeDrops.isEmpty
         ? null
-        : normalizedSeries.reduce((a, b) => a.pctDelta <= b.pctDelta ? a : b);
+        : relativeDrops.reduce((a, b) => a.pctDelta <= b.pctDelta ? a : b);
     final StackOverflowTrendSeriesModel? largestAbsoluteDrop =
-        normalizedSeries.isEmpty
+        absoluteDrops.isEmpty
         ? null
-        : normalizedSeries.reduce((a, b) => a.absDelta <= b.absDelta ? a : b);
+        : absoluteDrops.reduce((a, b) => a.absDelta <= b.absDelta ? a : b);
 
     StackOverflowTrendSummaryEntryModel? toSummary(
       StackOverflowTrendSeriesModel? item,
@@ -680,6 +782,15 @@ class StackOverflowTrendsHistoryModel {
       peakMonth: peakMonth,
       peakValue: peakValue,
       latestRank: 0,
+      hasComparison:
+          points.length >= 2 &&
+          points.length == months.length &&
+          months.toSet().length == months.length,
+      hasRelativeComparison:
+          points.length >= 2 &&
+          points.length == months.length &&
+          months.toSet().length == months.length &&
+          startValue > 0,
     );
   }
 }

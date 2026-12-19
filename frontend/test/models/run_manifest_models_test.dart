@@ -1,7 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/run_manifest_models.dart';
 
+import '../support/community_fixture.dart';
+
 void main() {
+  test('recovery does not identify freshness as analysis period', () {
+    final payload = recoveryFixture('unavailable');
+    payload['generated_at_utc'] = '2026-01-01T00:00:00Z';
+    payload['source_window_start_utc'] = '2025-12-31T23:59:59Z';
+    payload['source_window_end_utc'] = '2026-01-01T00:00:00Z';
+    for (final summary in payload['dataset_summaries'] as List) {
+      summary['updated_at_utc'] = '2025-12-31T23:59:59Z';
+    }
+    final manifest = RunManifestPublic.fromMap(payload);
+    expect(
+      buildAnalysisPeriodLabel(manifest),
+      'Período de análisis no acreditado',
+    );
+  });
   test('RunManifestPublic.fromMap parses public payload', () {
     final manifest = RunManifestPublic.fromMap({
       'manifest_version': '1.0.0',

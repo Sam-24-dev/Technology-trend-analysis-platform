@@ -242,7 +242,7 @@ class CsvService {
 
     for (final path in unique) {
       try {
-        final raw = await rootBundle.loadString(path);
+        final raw = await rootBundle.loadString(path, cache: false);
         final parsed = _parseCsvToMap(raw);
         if (parsed.isNotEmpty) {
           _debugLog(
@@ -311,7 +311,7 @@ class CsvService {
 
     for (final path in unique) {
       try {
-        final raw = await rootBundle.loadString(path);
+        final raw = await rootBundle.loadString(path, cache: false);
         return parseBody(raw, path);
       } catch (e) {
         if (fileName == 'run_manifest.json' && e is FormatException) rethrow;

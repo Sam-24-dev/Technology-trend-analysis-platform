@@ -161,7 +161,9 @@ void main() {
     });
   }
 
-  StackOverflowDashboardData dashboardData() {
+  StackOverflowDashboardData dashboardData({
+    StackOverflowTrendsHistoryModel? overrideHistory,
+  }) {
     final StackOverflowTrendsHistoryModel history = trendsHistory();
     return StackOverflowDashboardData(
       volumen: const <VolumenPreguntasModel>[
@@ -201,13 +203,14 @@ void main() {
           typescript: 216,
         ),
       ],
-      tendenciasHistory: history,
+      tendenciasHistory: overrideHistory ?? history,
     );
   }
 
   Future<void> pumpDashboard(
     WidgetTester tester, {
     _FakeDownloadService? downloadService,
+    StackOverflowTrendsHistoryModel? overrideHistory,
     Size size = const Size(1280, 900),
   }) async {
     tester.view.physicalSize = size;
@@ -222,7 +225,7 @@ void main() {
         overrides: <Override>[
           stackoverflowDashboardProvider.overrideWith((ref) async {
             return DataLoadState<StackOverflowDashboardData>.data(
-              dashboardData(),
+              dashboardData(overrideHistory: overrideHistory),
             );
           }),
           runManifestProvider.overrideWith((ref) async {
@@ -352,6 +355,49 @@ void main() {
     expect(tooltip, isNot(contains('Variación acumulada')));
   });
 
+  testWidgets(
+    'incomparable series keep the view selector and export no percentages',
+    (tester) async {
+      final history = StackOverflowTrendsHistoryModel.fromMap({
+        'months': ['2026-01', '2026-02'],
+        'series': [
+          {
+            'tecnologia': 'Python',
+            'points': [0, 12],
+          },
+        ],
+      });
+      final download = _FakeDownloadService();
+      await pumpDashboard(
+        tester,
+        overrideHistory: history,
+        downloadService: download,
+      );
+      await openFilter(tester, const ValueKey<String>('so-trend-view-filter'));
+      await tester.tap(find.text('Índice base 100').last);
+      await tester.pumpAndSettle();
+      expect(find.text('No hay datos comparables disponibles'), findsOneWidget);
+      await openFilter(tester, const ValueKey<String>('so-trend-view-filter'));
+      await tester.tap(find.text('Volumen mensual').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Líder actual: Python (12)'), findsOneWidget);
+      expect(find.textContaining('Mayor caída absoluta:'), findsNothing);
+      final exportIcon = find.byIcon(Icons.folder_zip);
+      await tester.ensureVisible(exportIcon);
+      await tester.tap(exportIcon, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      final archive = ZipDecoder().decodeBytes(download.zipBytes!);
+      final file = archive.files.firstWhere(
+        (f) => f.name == '3_tendencias_mensuales.csv',
+      );
+      expect(
+        utf8.decode(file.content as List<int>),
+        contains('Python,2026-01,0,,0,12,12,,,0'),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('graph 3 top filter keeps a stable subset across views', (
     WidgetTester tester,
   ) async {
@@ -426,9 +472,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text(
-        'De 430 a 120 preguntas mensuales, mayor caída relativa.',
-      ),
+      find.text('De 430 a 120 preguntas mensuales, mayor caída relativa.'),
       findsOneWidget,
     );
   });
@@ -480,6 +524,23 @@ void main() {
       );
     },
   );
+
+  testWidgets('one zero remains an observed absolute value', (tester) async {
+    final history = StackOverflowTrendsHistoryModel.fromMap({
+      'months': ['2026-01'],
+      'series': [
+        {
+          'tecnologia': 'Python',
+          'points': [0],
+        },
+      ],
+    });
+    await pumpDashboard(tester, overrideHistory: history);
+    expect(find.textContaining('Líder actual: Python (0)'), findsOneWidget);
+    expect(find.textContaining('Mayor caída absoluta:'), findsNothing);
+    expect(find.textContaining('Mejor retención:'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('graph 3 stays stable across responsive breakpoints', (
     WidgetTester tester,

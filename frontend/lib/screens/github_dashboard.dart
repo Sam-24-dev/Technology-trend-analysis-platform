@@ -3143,6 +3143,9 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
   }
 
   String _getFrameworkInsightDescription() {
+    final bool recovery =
+        ref.read(runManifestProvider).asData?.value.data?.isRecovery == true;
+    final String period = recovery ? 'registrados' : 'en el periodo actual';
     final FrameworkCommitModel? leader = _frameworkInsightLeader;
     if (leader == null) {
       return 'Sin base suficiente para resumir el liderazgo de frameworks.';
@@ -3150,14 +3153,14 @@ class _GithubDashboardState extends ConsumerState<GithubDashboard> {
 
     final FrameworkCommitModel? runnerUp = _frameworkInsightRunnerUp;
     if (runnerUp == null) {
-      return '${_formatCompactInt(leader.commits2025)} commits en el periodo actual.';
+      return '${_formatCompactInt(leader.commits2025)} commits $period.';
     }
 
     final int gap = leader.commits2025 - runnerUp.commits2025;
     if (gap <= 0) {
-      return '${_formatCompactInt(leader.commits2025)} commits en el periodo actual. Empate con ${runnerUp.framework}.';
+      return '${_formatCompactInt(leader.commits2025)} commits $period. Empate con ${runnerUp.framework}.';
     }
-    return '${_formatCompactInt(leader.commits2025)} commits en el periodo actual. +${_formatCompactInt(gap)} vs ${runnerUp.framework}.';
+    return '${_formatCompactInt(leader.commits2025)} commits $period. +${_formatCompactInt(gap)} vs ${runnerUp.framework}.';
   }
 
   FrameworkCommitModel? get _frameworkInsightLeader {
