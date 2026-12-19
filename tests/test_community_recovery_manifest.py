@@ -16,6 +16,7 @@ from tests.test_community_historical_package import FINISH, ROOT, package
 
 
 NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+GITHUB_MONTHLY_FIXTURE = b"framework,month,commits\nReact,2026-12,0\n"
 
 
 @pytest.fixture
@@ -25,7 +26,8 @@ def core(tmp_path):
     summaries = []
     for source in ("github", "stackoverflow"):
         for dataset in REQUIRED_SOURCE_DATASETS[source]:
-            data = b"language\nPython\n" if dataset == "github_repos_2025" else b"value\n1\n"
+            data = (b"language\nPython\n" if dataset == "github_repos_2025" else
+                    GITHUB_MONTHLY_FIXTURE if dataset == "github_commits_frameworks_monthly" else b"value\n1\n")
             (latest / (dataset + ".csv")).write_bytes(data)
             summaries.append(dict(dataset=dataset, row_count=1, quality_status="pass", updated_at_utc="2026-12-14T00:00:00Z"))
     return tmp_path, dict(community_state="unavailable", canonical_summaries=summaries, clock=lambda: NOW)
