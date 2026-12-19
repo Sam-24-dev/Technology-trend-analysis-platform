@@ -11,8 +11,8 @@ jobs:
   windows-validation:
     runs-on: windows-2022
     env:
-      EXPECTED_SHA_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/3dd8849e1d42187d0595e9b3516c994f4580178c
-      EXPECTED_TREE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/trees/d507b86b53b8101fa0be84be6f50e1c71758a46e
+      EXPECTED_SHA_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/d58bbd669be6393b2105aa2fa7fec28e64079f27
+      EXPECTED_TREE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/trees/5a76de6392ff9c135fe7416b6cea65b53126957f
     timeout-minutes: 60
     defaults:
       run:
@@ -117,6 +117,13 @@ jobs:
                          TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail,
                          PSMODULEPATH=str(core)+r'\.',PSModuleAnalysisCachePath=str(profile/'module-analysis-cache'))
               lines.append('- PowerShell module path configured with Windows core alias; isolated writable analysis cache')
+              collection = command([sys.executable, '-m', 'pytest', 'tests/', '--collect-only', '-q'], env=env, timeout=300)
+              collected = [line.strip().replace('\\', '/') for line in collection.stdout.splitlines()
+                           if line.startswith(('tests/', 'tests\\')) and '::' in line]
+              if (collection.returncode or len(collected) < 899 or len(collected) != len(set(collected))
+                      or len(PENDING) != 119 or len(set(PENDING)) != 119 or not set(PENDING).issubset(collected)):
+                  raise RuntimeError('Test collection invalid')
+              lines.append(f'- Collected unique node IDs: `{len(collected)}`')
               start = time.monotonic()
               try:
                   result = command([sys.executable, '-m', 'pytest', 'tests/', '-ra', '--junitxml='+str(junit),
@@ -162,7 +169,8 @@ jobs:
                   lines.append(f'- {category}: `{safe}`')
               write_summary()
               if (result.returncode or counts['failed'] or counts['errors'] or counts['skipped']
-                  or suite_count != 899 or len(cases) != 899 or len(statuses) != 899 or matched != 119):
+                  or suite_count != len(collected) or len(cases) != len(collected)
+                  or set(statuses) != set(collected) or matched != 119):
                   raise SystemExit(result.returncode or 1)
           except Exception as exc:
               lines.append(f'- Validation error: `{type(exc).__name__}`')
