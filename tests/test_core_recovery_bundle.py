@@ -16,7 +16,7 @@ from quality.weekly_artifact_integrity import CORE_UI_PATHS, HISTORICAL_PATHS
 from scripts.check_weekly_bundle_content import verify_weekly_bundle_content
 from scripts.check_weekly_recovery_bundle import check_weekly_recovery_bundle
 
-from tests.test_community_recovery_manifest import NOW
+from tests.test_community_recovery_manifest import GITHUB_MONTHLY_FIXTURE, NOW
 from tests.test_community_recovery_manifest import archive as make_historical_fixture
 from tests.test_etl_run_admission import EXPECTED
 
@@ -26,7 +26,8 @@ pytest_plugins = ["tests.test_community_recovery_manifest", "tests.test_etl_run_
 def frozen_hashes():
     return {
         name: hashlib.sha256(
-            b"language\nPython\n" if name.endswith("github_repos_2025.csv") else b"value\n1\n"
+            b"language\nPython\n" if name.endswith("github_repos_2025.csv") else
+            GITHUB_MONTHLY_FIXTURE if name.endswith("github_commits_frameworks_monthly.csv") else b"value\n1\n"
         ).hexdigest()
         for name in CORE_PATHS
     }
@@ -121,7 +122,8 @@ def test_rejects_valid_but_contradictory_generated_manifest(core, tmp_path, monk
     assert not (target / "frontend/assets/data/run_manifest.json").exists()
 
 
-def test_ui_assets_from_realistic_core_without_history(core, tmp_path, monkeypatch, api):
+@pytest.fixture
+def realistic_core(core):
     root, context = core
     samples = {
         "github_repos_2025": b"repo_name,language,stars,forks,created_at\nexample,Python,100,2,2025-01-01\n",
@@ -142,6 +144,42 @@ def test_ui_assets_from_realistic_core_without_history(core, tmp_path, monkeypat
         os.utime(root / path, (946684800, 946684800))
     for i, summary in enumerate(context["canonical_summaries"]):
         summary["updated_at_utc"] = f"2026-12-13T{10 + i:02d}:00:00Z"
+    return root, context, hashes, samples
+
+
+@pytest.mark.parametrize(
+    ("month", "commits", "rejected"),
+    [("2027-01", 0, True), ("2027-01", 42, True),
+     ("2026-12", 0, False), ("2026-11", 0, False)],
+)
+@pytest.mark.parametrize("include_ui", [False, True])
+def test_github_months_respect_canonical_observation_month(realistic_core, tmp_path, month, commits, rejected, include_ui):
+    root, context, hashes, _ = realistic_core
+    name = "datos/latest/github_commits_frameworks_monthly.csv"
+    data = f"framework,month,commits\nReact,{month},{commits}\n".encode()
+    (root / name).write_bytes(data)
+    hashes[name] = hashlib.sha256(data).hexdigest()
+    target = tmp_path.parent / (tmp_path.name + "-github-month")
+    if rejected:
+        with pytest.raises(ValueError, match="Future monthly data: github_commits_frameworks_monthly"):
+            build_core_recovery_bundle(root, target, summaries=context["canonical_summaries"],
+                expected_sha256=hashes, clock=context["clock"], include_ui=include_ui)
+        assert not (target / "frontend/assets/data/run_manifest.json").exists()
+    else:
+        build_core_recovery_bundle(root, target, summaries=context["canonical_summaries"],
+            expected_sha256=hashes, clock=context["clock"], include_ui=include_ui)
+        manifest = json.loads((target / "frontend/assets/data/run_manifest.json").read_bytes())
+        assert validate_public_run_manifest(manifest) == (True, [])
+        if include_ui:
+            bridge = json.loads((target / "frontend/assets/data/github_frameworks_history.json").read_bytes())
+            assert any(point == {"month": month, "commits": commits}
+                       for series in bridge["series"] for point in series["points"])
+        assert (target / name).read_bytes() == data
+    assert (root / name).read_bytes() == data
+
+
+def test_ui_assets_from_realistic_core_without_history(realistic_core, tmp_path, monkeypatch, api):
+    root, context, hashes, samples = realistic_core
     target = tmp_path.parent / (tmp_path.name + "-ui")
     build_core_recovery_bundle(root, target, summaries=context["canonical_summaries"],
                                expected_sha256=hashes, clock=context["clock"], include_ui=True)

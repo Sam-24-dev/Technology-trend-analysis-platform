@@ -266,6 +266,21 @@ def build_core_recovery_bundle(source, destination, *, summaries, expected_sha25
             destination, community_state=community_state, canonical_summaries=summaries,
             archive=historical_archive, clock=lambda: now,
         )
+        dataset = "github_commits_frameworks_monthly"
+        monthly = pd.read_csv(io.BytesIO(snapshot[f"datos/latest/{dataset}.csv"]))
+        if "month" not in monthly:
+            raise ValueError("Missing GitHub monthly period")
+        months = monthly["month"].astype(str)
+        if not months.str.fullmatch(r"\d{4}-(0[1-9]|1[0-2])").all():
+            raise ValueError("Invalid GitHub monthly period")
+        try:
+            for month in months:
+                datetime.strptime(month, "%Y-%m")
+        except ValueError as exc:
+            raise ValueError("Invalid GitHub monthly period") from exc
+        timestamp = next(s["updated_at_utc"] for s in expected_manifest["dataset_summaries"] if s["dataset"] == dataset)
+        if (months > parse_recovery_utc(timestamp).strftime("%Y-%m")).any():
+            raise ValueError("Future monthly data: " + dataset)
         result = generate_manifest_from_final_bridges(
             destination, output_dirs=[output], require_metadata=True,
             recovery={"community_state": community_state, "canonical_summaries": summaries,
