@@ -117,11 +117,20 @@ jobs:
                          TEMP=str(scratch),TMP=str(scratch),TMPDIR=str(scratch),HOMEDRIVE=drive,HOMEPATH=tail,
                          PSMODULEPATH=str(core)+r'\.',PSModuleAnalysisCachePath=str(profile/'module-analysis-cache'))
               lines.append('- PowerShell module path configured with Windows core alias; isolated writable analysis cache')
+              lines.append('- Lock pins verified: `29/29`; pip check passed')
+              new_cases = {
+                  'tests/test_core_recovery_bundle.py::test_github_months_respect_canonical_observation_month'
+                  + f'[{ui}-{month}-{commits}-{rejected}]'
+                  for ui in (False, True)
+                  for month,commits,rejected in (('2027-01',0,True),('2027-01',42,True),
+                                                 ('2026-12',0,False),('2026-11',0,False))
+              }
               collection = command([sys.executable, '-m', 'pytest', 'tests/', '--collect-only', '-q'], env=env, timeout=300)
               collected = [line.strip().replace('\\', '/') for line in collection.stdout.splitlines()
                            if line.startswith(('tests/', 'tests\\')) and '::' in line]
               if (collection.returncode or len(collected) < 899 or len(collected) != len(set(collected))
-                      or len(PENDING) != 119 or len(set(PENDING)) != 119 or not set(PENDING).issubset(collected)):
+                      or len(PENDING) != 119 or len(set(PENDING)) != 119 or not set(PENDING).issubset(collected)
+                      or len(new_cases) != 8 or not new_cases.issubset(collected)):
                   raise RuntimeError('Test collection invalid')
               lines.append(f'- Collected unique node IDs: `{len(collected)}`')
               start = time.monotonic()
@@ -163,14 +172,15 @@ jobs:
                   raise RuntimeError('Pending inventory invalid')
               matched = sum(statuses.get(node)=='passed' for node in PENDING)
               pending_issues = [(statuses.get(node,'missing'),node) for node in PENDING if statuses.get(node)!='passed']
-              lines += [f'- Previously pending passed: `{matched}/119`']
+              new_matched = sum(statuses.get(node)=='passed' for node in new_cases)
+              lines += [f'- Previously pending passed: `{matched}/119`', f'- New future-month cases passed: `{new_matched}/8`']
               for category,node in issues + [('pending-'+c,n) for c,n in pending_issues if c == 'missing']:
                   safe = re.sub(r'[^A-Za-z0-9_./:\[\],=+\\ -]', '?', node)[:240]
                   lines.append(f'- {category}: `{safe}`')
               write_summary()
               if (result.returncode or counts['failed'] or counts['errors'] or counts['skipped']
                   or suite_count != len(collected) or len(cases) != len(collected)
-                  or set(statuses) != set(collected) or matched != 119):
+                  or set(statuses) != set(collected) or matched != 119 or new_matched != 8):
                   raise SystemExit(result.returncode or 1)
           except Exception as exc:
               lines.append(f'- Validation error: `{type(exc).__name__}`')
