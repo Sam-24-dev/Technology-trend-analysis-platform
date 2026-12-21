@@ -1,4 +1,4 @@
-name: ETL Weekly Data Refresh
+﻿name: ETL Weekly Data Refresh
 
 on:
   schedule:
@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 concurrency:
   group: etl-pipeline
@@ -15,659 +16,152 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.11"
-  DATA_WRITE_LEGACY_CSV: "1"
+  TTAP_RECOVERY_STRICT: "1"
+  DATA_WRITE_LEGACY_CSV: "0"
   DATA_WRITE_LATEST_CSV: "1"
-  DATA_WRITE_HISTORY_CSV: "1"
-  EXPORT_HISTORY_BRIDGE_JSON: "1"
-  USE_PUBLIC_RUN_MANIFEST: "1"
-  REQUIRE_FRONTEND_METADATA: ${{ github.ref_name == 'main' && '1' || '0' }}
-  FRONTEND_ASSETS_POLICY_MODE: "strict"
-  TREND_SCORE_ENGINE: "duckdb"
-  FRONTEND_BRIDGE_REMOTE_DIR: "datos/metadata/remote_assets"
+  DATA_WRITE_HISTORY_CSV: "0"
+  EXPORT_HISTORY_BRIDGE_JSON: "0"
 
 jobs:
   job_github:
     name: Source - GitHub
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
+    timeout-minutes: 30
+    outputs:
+      evidence: ${{ steps.extract.outputs.recovery_evidence }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/requirements.lock
-
-      - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r backend/requirements.lock
-
-      - name: Reset intersection GitHub inputs
-        shell: bash
-        run: |
-          rm -f datos/github_repos_2025.csv datos/github_commits_frameworks.csv \
-            datos/latest/github_repos_2025.csv datos/latest/github_commits_frameworks.csv
-          rm -rf datos/history/github_repos datos/history/github_commits
-
-      - name: Run GitHub ETL
+      - run: python -m pip install -r backend/requirements.lock
+      - name: Extract mandatory GitHub datasets
+        id: extract
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_PAT }}
-        run: python backend/github_etl.py
-
-      - name: Verify fresh intersection GitHub inputs
-        shell: bash
-        run: |
-          for name in github_repos_2025.csv github_commits_frameworks.csv; do
-            test -s "datos/$name"
-            test -s "datos/latest/$name"
-          done
-          test -n "$(find datos/history/github_repos -name github_repos_2025.csv -type f -print -quit)"
-          test -n "$(find datos/history/github_commits -name github_commits_frameworks.csv -type f -print -quit)"
-
-      - name: Upload GitHub artifacts
-        if: always()
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m scripts.run_recovery_source --source github
+      - name: Stage verified source files
+        id: stage
+        env:
+          TTAP_SOURCE_EVIDENCE: ${{ steps.extract.outputs.recovery_evidence }}
+        run: python -m scripts.stage_weekly_source --source github
+      - name: Upload exact-attempt source artifact
+        id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: github-data
+          name: github-data-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.stage.outputs.source_path }}/
           if-no-files-found: error
-          path: |
-            datos/github_repos_2025.csv
-            datos/github_lenguajes.csv
-            datos/github_ai_repos_insights.csv
-            datos/github_commits_frameworks.csv
-            datos/github_commits_frameworks_monthly.csv
-            datos/github_correlacion.csv
-            datos/latest/github_repos_2025.csv
-            datos/latest/github_lenguajes.csv
-            datos/latest/github_ai_repos_insights.csv
-            datos/latest/github_commits_frameworks.csv
-            datos/latest/github_commits_frameworks_monthly.csv
-            datos/latest/github_correlacion.csv
-            datos/history/**/github_repos_2025.csv
-            datos/history/**/github_lenguajes.csv
-            datos/history/**/github_ai_repos_insights.csv
-            datos/history/**/github_commits_frameworks.csv
-            datos/history/**/github_commits_frameworks_monthly.csv
-            datos/history/**/github_correlacion.csv
+          retention-days: 9
 
   job_stackoverflow:
     name: Source - StackOverflow
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
+    timeout-minutes: 30
+    outputs:
+      evidence: ${{ steps.extract.outputs.recovery_evidence }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/requirements.lock
-
-      - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r backend/requirements.lock
-
-      - name: Run StackOverflow ETL
+      - run: python -m pip install -r backend/requirements.lock
+      - name: Extract mandatory Stack Overflow datasets
+        id: extract
         env:
           STACKOVERFLOW_KEY: ${{ secrets.STACKOVERFLOW_KEY }}
-        run: python backend/stackoverflow_etl.py
-
-      - name: Upload StackOverflow artifacts
-        if: always()
+        run: python -m scripts.run_recovery_source --source stackoverflow
+      - name: Stage verified source files
+        id: stage
+        env:
+          TTAP_SOURCE_EVIDENCE: ${{ steps.extract.outputs.recovery_evidence }}
+        run: python -m scripts.stage_weekly_source --source stackoverflow
+      - name: Upload exact-attempt source artifact
+        id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: stackoverflow-data
-          if-no-files-found: warn
-          path: |
-            datos/so_volumen_preguntas.csv
-            datos/so_tasa_aceptacion.csv
-            datos/so_tendencias_mensuales.csv
-            datos/latest/so_volumen_preguntas.csv
-            datos/latest/so_tasa_aceptacion.csv
-            datos/latest/so_tendencias_mensuales.csv
-            datos/history/**/so_volumen_preguntas.csv
-            datos/history/**/so_tasa_aceptacion.csv
-            datos/history/**/so_tendencias_mensuales.csv
+          name: stackoverflow-data-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.stage.outputs.source_path }}/
+          if-no-files-found: error
+          retention-days: 9
 
   job_reddit:
     name: Source - Reddit
+    if: ${{ false }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      status: ${{ steps.reddit_run.outputs.status }}
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/requirements.lock
-
-      - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r backend/requirements.lock
-
-      - name: Reset Reddit workspace outputs
-        shell: bash
-        run: |
-          rm -f \
-            datos/reddit_sentimiento_frameworks.csv \
-            datos/reddit_temas_emergentes.csv \
-            datos/interseccion_github_reddit.csv \
-            datos/latest/reddit_sentimiento_frameworks.csv \
-            datos/latest/reddit_temas_emergentes.csv \
-            datos/latest/interseccion_github_reddit.csv
-          rm -rf \
-            datos/history/reddit_sentimiento \
-            datos/history/reddit_temas \
-            datos/history/interseccion
-
-      - name: Run Reddit ETL (non-blocking)
-        id: reddit_run
-        env:
-          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
-          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
-        shell: bash
-        run: |
-          set +e
-          python backend/reddit_etl.py
-          code=$?
-          if [ $code -ne 0 ]; then
-            echo "status=failed" >> "$GITHUB_OUTPUT"
-            echo "Reddit ETL failed (non-critical); aggregate will continue with existing data fallback." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          missing=0
-          for expected in \
-            datos/latest/reddit_sentimiento_frameworks.csv \
-            datos/latest/reddit_temas_emergentes.csv; do
-            if [ ! -f "$expected" ]; then
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            echo "status=failed" >> "$GITHUB_OUTPUT"
-            echo "Reddit ETL produced no fresh latest/history outputs; aggregate will continue with previous aggregate fallback." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo "status=ok" >> "$GITHUB_OUTPUT"
-
-      - name: Stage Reddit artifact payload
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p artifact_payload/reddit
-          printf '{"status":"%s"}\n' "${{ steps.reddit_run.outputs.status || 'unknown' }}" > artifact_payload/reddit/reddit_status.json
-          for file in \
-            datos/reddit_sentimiento_frameworks.csv \
-            datos/reddit_temas_emergentes.csv \
-            datos/latest/reddit_sentimiento_frameworks.csv \
-            datos/latest/reddit_temas_emergentes.csv; do
-            if [ -f "$file" ]; then
-              mkdir -p "artifact_payload/reddit/$(dirname "$file")"
-              cp "$file" "artifact_payload/reddit/$file"
-            fi
-          done
-          for dir in \
-            datos/history/reddit_sentimiento \
-            datos/history/reddit_temas; do
-            if [ -d "$dir" ]; then
-              mkdir -p "artifact_payload/reddit/$(dirname "$dir")"
-              cp -R "$dir" "artifact_payload/reddit/$dir"
-            fi
-          done
-
-      - name: Upload Reddit artifacts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: reddit-data
-          if-no-files-found: error
-          path: artifact_payload/reddit
+      - run: echo "Reddit is explicitly unavailable; no source package is presented."
 
   job_aggregate:
     name: Aggregate + Quality Gate
+    if: ${{ always() && needs.job_github.result == 'success' && needs.job_stackoverflow.result == 'success' && needs.job_reddit.result == 'skipped' }}
+    needs: [job_github, job_stackoverflow, job_reddit]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs:
-      - job_github
-      - job_stackoverflow
-      - job_reddit
-
+    timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: backend/requirements.lock
-
-      - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r backend/requirements.lock
-
-      - name: Pin aggregate UTC reference date
-        run: echo "ETL_REFERENCE_DATE_UTC=$(date -u +%F)" >> "$GITHUB_ENV"
-
-      - name: Download GitHub artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: github-data
-          path: artifacts/github
-
-      - name: Download StackOverflow artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: stackoverflow-data
-          path: artifacts/stackoverflow
-
-      - name: Download Reddit artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: reddit-data
-          path: artifacts/reddit
-
-      - name: Snapshot repo Reddit baseline
-        shell: bash
-        run: |
-          mkdir -p repo_baseline
-          for file in \
-            datos/reddit_sentimiento_frameworks.csv \
-            datos/reddit_temas_emergentes.csv \
-            datos/source_packages/reddit/receipt.json \
-            datos/interseccion_github_reddit.csv \
-            frontend/assets/data/reddit_temas_history.json \
-            frontend/assets/data/reddit_interseccion_history.json; do
-            if [ -f "$file" ]; then
-              mkdir -p "repo_baseline/$(dirname "$file")"
-              cp "$file" "repo_baseline/$file"
-            fi
-          done
-
-      - name: Download latest valid aggregate history (main)
-        continue-on-error: true
+      - run: python -m pip install -r backend/requirements.lock
+      - name: Build and admit weekly recovery bundle
+        id: bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          python scripts/download_valid_aggregate_artifact.py \
-            --repo "${GITHUB_REPOSITORY}" \
-            --workflow etl_semanal.yml \
-            --branch main \
-            --artifact-name aggregate-data \
-            --output-dir prev_artifacts \
-            --max-runs 20
-
-      - name: Detect previous aggregate snapshot
-        id: previous_history
-        shell: bash
-        run: |
-          if [ -d "prev_artifacts/datos/history" ] || [ -d "prev_artifacts/history" ]; then
-            echo "expect_previous_history=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "expect_previous_history=0" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Restore previous aggregate outputs (if any)
-        shell: bash
-        run: |
-          if [ -d "prev_artifacts" ]; then
-            python scripts/materialize_etl_artifacts.py --project-root . prev_artifacts
-          fi
-
-      - name: Hydrate previous aggregate history seed
-        if: ${{ steps.previous_history.outputs.expect_previous_history == '1' }}
-        shell: bash
-        run: |
-          python scripts/hydrate_aggregate_history_seed.py --project-root .
-
-      - name: Materialize source outputs
-        shell: bash
-        run: |
-          python scripts/materialize_etl_artifacts.py --project-root . artifacts/github artifacts/stackoverflow artifacts/reddit
-
-      - name: Guard Reddit baseline coverage
-        id: reddit_baseline_guard
-        shell: bash
-        run: |
-          python - <<'PY'
-          import csv
-          import json
-          import os
-          from pathlib import Path
-
-          def total_from_csv(path: Path):
-              if not path.exists():
-                  return None
-              with path.open(newline='', encoding='utf-8') as fh:
-                  return sum(int(row.get('menciones') or 0) for row in csv.DictReader(fh))
-
-          def total_from_bridge(path: Path):
-              if not path.exists():
-                  return None
-              payload = json.loads(path.read_text(encoding='utf-8'))
-              summary_total = payload.get('summary', {}).get('total_menciones')
-              if summary_total is not None:
-                  return int(summary_total)
-              latest = payload.get('latest_snapshot') or payload.get('latest') or {}
-              items = latest.get('items') or latest.get('data') or []
-              if items:
-                  return sum(int(item.get('menciones') or 0) for item in items)
-              return None
-
-          source_total = total_from_csv(Path('datos/reddit_temas_emergentes.csv'))
-          baseline_total = total_from_bridge(
-              Path('repo_baseline/frontend/assets/data/reddit_temas_history.json')
-          )
-          min_percent = 85
-          minimum_mentions = (baseline_total * min_percent + 99) // 100 if baseline_total is not None and baseline_total >= 300 else 0
-          use_baseline = (
-              source_total is not None
-              and baseline_total is not None
-              and baseline_total >= 300
-              and source_total < minimum_mentions
-          )
-
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
-              fh.write(f'source_total={source_total if source_total is not None else ""}\n')
-              fh.write(f'baseline_total={baseline_total if baseline_total is not None else ""}\n')
-              fh.write(f'use_repo_baseline={str(use_baseline).lower()}\n')
-              fh.write(f'minimum_mentions={minimum_mentions}\n')
-
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as fh:
-              fh.write('### Reddit baseline coverage guard\n')
-              fh.write(f'- Source Reddit mentions: {source_total}\n')
-              fh.write(f'- Repo baseline mentions: {baseline_total}\n')
-              fh.write(f'- Use repo baseline: {str(use_baseline).lower()}\n')
-          PY
-
-      - name: Verify artifact handoff
-        shell: bash
-        run: |
-          missing=0
-          for required in \
-            github_repos_2025.csv \
-            github_lenguajes.csv \
-            github_ai_repos_insights.csv \
-            github_commits_frameworks.csv \
-            github_commits_frameworks_monthly.csv \
-            github_correlacion.csv \
-            so_volumen_preguntas.csv \
-            so_tasa_aceptacion.csv \
-            so_tendencias_mensuales.csv; do
-            if [ ! -f "datos/${required}" ]; then
-              echo "::error::Missing required artifact file datos/${required}"
-              missing=1
-            fi
-            if [ ! -f "datos/latest/${required}" ]; then
-              echo "::error::Missing required artifact file datos/latest/${required}"
-              missing=1
-            fi
-          done
-          for optional in \
-            reddit_sentimiento_frameworks.csv \
-            reddit_temas_emergentes.csv \
-            interseccion_github_reddit.csv; do
-            if [ ! -f "datos/${optional}" ]; then
-              echo "::warning::Optional artifact missing (degraded mode may continue): datos/${optional}"
-            fi
-            if [ ! -f "datos/latest/${optional}" ]; then
-              echo "::warning::Optional artifact missing (degraded mode may continue): datos/latest/${optional}"
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-
-      - name: Select reviewed Reddit package
-        id: package_selection
-        env:
-          REMOTE_ACCEPTED: ${{ needs.job_reddit.outputs.status == 'ok' && steps.reddit_baseline_guard.outputs.use_repo_baseline == 'false' }}
-        run: |
-          python scripts/reddit_source_package_consumer.py select \
-            --date "$ETL_REFERENCE_DATE_UTC" \
-            --remote-accepted "$REMOTE_ACCEPTED" \
-            --minimum-mentions "${{ steps.reddit_baseline_guard.outputs.minimum_mentions }}" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Reddit source baseline on fallback
-        if: ${{ always() && steps.package_selection.outputs.selected != 'true' && (needs.job_reddit.outputs.status != 'ok' || steps.reddit_baseline_guard.outputs.use_repo_baseline != 'false') }}
-        shell: bash
-        run: |
-          python scripts/restore_reddit_baseline.py \
-            --project-root . \
-            --candidate-root repo_baseline \
-            --candidate-root prev_artifacts \
-            --mode source
-
-      - name: Derive fresh Reddit intersection
-        if: ${{ needs.job_reddit.outputs.status == 'ok' && steps.reddit_baseline_guard.outputs.use_repo_baseline == 'false' }}
-        run: |
-          python backend/reddit_etl.py --intersection-only \
-            --project-root . \
-            --github-artifact-root artifacts/github \
-            --reddit-artifact-root artifacts/reddit
-
-      - name: Derive package Reddit intersection
-        if: ${{ steps.package_selection.outputs.selected == 'true' }}
-        run: |
-          python backend/reddit_etl.py --intersection-only \
-            --project-root . \
-            --github-artifact-root artifacts/github \
-            --reddit-artifact-root artifacts/reddit-package
-
-      - name: Run Trend Score
-        run: python backend/trend_score.py
-
-      - name: Sync CSVs to frontend assets
-        run: python backend/sync_assets.py
-
-      - name: Verify final intersection outputs
-        env:
-          INTERSECTION_FRESH: ${{ steps.package_selection.outputs.selected == 'true' || (needs.job_reddit.outputs.status == 'ok' && steps.reddit_baseline_guard.outputs.use_repo_baseline == 'false') }}
-        shell: bash
-        run: |
-          if [ "$INTERSECTION_FRESH" = "true" ]; then
-            python backend/reddit_etl.py --verify-intersection-outputs --project-root . --fresh
-          else
-            python backend/reddit_etl.py --verify-intersection-outputs --project-root .
-          fi
-
-      - name: Restore previous Reddit bridges on source fallback
-        if: ${{ always() && steps.package_selection.outputs.selected != 'true' && (needs.job_reddit.outputs.status != 'ok' || steps.reddit_baseline_guard.outputs.use_repo_baseline != 'false') }}
-        shell: bash
-        run: |
-          python scripts/restore_reddit_baseline.py \
-            --project-root . \
-            --candidate-root repo_baseline \
-            --candidate-root prev_artifacts \
-            --mode bridges
-
-      - name: Rebuild home highlights from final bridges
-        if: ${{ always() && steps.package_selection.outputs.selected != 'true' && (needs.job_reddit.outputs.status != 'ok' || steps.reddit_baseline_guard.outputs.use_repo_baseline != 'false') }}
-        run: |
-          python backend/export_history_json.py \
-            --rebuild-home-from frontend/assets/data \
-            --rebuild-home-from datos/metadata/remote_assets
-
-      - name: Regenerate final run manifest from canonical bridges
-        if: ${{ always() && steps.package_selection.outputs.selected != 'true' && (needs.job_reddit.outputs.status != 'ok' || steps.reddit_baseline_guard.outputs.use_repo_baseline != 'false') }}
-        run: |
-          python backend/generate_run_manifest.py \
-            --project-root . \
-            --require-metadata \
-            --from-final-bridges \
-            --output-dir frontend/assets/data \
-            --output-dir datos/metadata/remote_assets
-
-      - name: Finalize package provenance
-        if: ${{ steps.package_selection.outputs.selected == 'true' }}
-        run: python scripts/reddit_source_package_consumer.py finalize --date "$ETL_REFERENCE_DATE_UTC"
-
-      - name: Validate CSV contract headers
-        run: python backend/validate_csv_contract.py
-
-      - name: Verify aggregate outputs
-        shell: bash
-        run: |
-          missing=0
-          for required in \
-            datos/trend_score.csv \
-            frontend/assets/data/trend_score.csv \
-            frontend/assets/data/github_lenguajes.csv \
-            frontend/assets/data/github_commits_frameworks.csv \
-            frontend/assets/data/github_correlacion.csv \
-            frontend/assets/data/so_volumen_preguntas.csv \
-            frontend/assets/data/so_tasa_aceptacion.csv \
-            frontend/assets/data/so_tendencias_mensuales.csv \
-            frontend/assets/data/reddit_sentimiento_frameworks.csv \
-            frontend/assets/data/reddit_temas_emergentes.csv \
-            frontend/assets/data/interseccion_github_reddit.csv; do
-            if [ ! -f "$required" ]; then
-              echo "::error::Missing aggregate output $required"
-              missing=1
-            fi
-          done
-          if [ "${EXPORT_HISTORY_BRIDGE_JSON}" = "1" ]; then
-            for bridge_file in \
-              frontend/assets/data/history_index.json \
-              frontend/assets/data/trend_score_history.json \
-              frontend/assets/data/reddit_sentimiento_public.json \
-              frontend/assets/data/reddit_temas_history.json \
-              frontend/assets/data/reddit_interseccion_history.json; do
-              if [ ! -f "$bridge_file" ]; then
-                echo "::error::Missing bridge output $bridge_file"
-                missing=1
-              fi
-            done
-          fi
-          if [ "${USE_PUBLIC_RUN_MANIFEST}" = "1" ]; then
-            if [ ! -f "frontend/assets/data/run_manifest.json" ]; then
-              if [ "${REQUIRE_FRONTEND_METADATA}" = "1" ]; then
-                echo "::error::Missing required public manifest frontend/assets/data/run_manifest.json"
-                missing=1
-              else
-                echo "::warning::Public manifest missing (soft mode): frontend/assets/data/run_manifest.json"
-              fi
-            fi
-          fi
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-
-      - name: Enforce frontend assets policy (strict)
-        run: python scripts/check_frontend_assets.py --mode strict --root .
-
-      - name: Enforce bridge integrity gate
-        run: |
-          python scripts/check_bridge_integrity.py \
-            --project-root . \
-            --expect-previous-history "${{ steps.previous_history.outputs.expect_previous_history }}"
-
-      - name: Enforce canonical source freshness guard
-        run: |
-          if [ "${{ steps.package_selection.outputs.selected }}" = "true" ]; then
-            python scripts/reddit_source_package_consumer.py freshness --date "$ETL_REFERENCE_DATE_UTC"
-          else
-            python scripts/check_source_freshness.py --project-root . --max-source-age-hours 192
-          fi
-
-      - name: Upload aggregate artifacts
+          TTAP_GITHUB_SOURCE_ARTIFACT_ID: ${{ needs.job_github.outputs.artifact_id }}
+          TTAP_STACKOVERFLOW_SOURCE_ARTIFACT_ID: ${{ needs.job_stackoverflow.outputs.artifact_id }}
+          TTAP_GITHUB_RECOVERY_EVIDENCE: ${{ needs.job_github.outputs.evidence }}
+          TTAP_STACKOVERFLOW_RECOVERY_EVIDENCE: ${{ needs.job_stackoverflow.outputs.evidence }}
+        run: python -m scripts.run_weekly_aggregate
+      - name: Upload exact-attempt aggregate
+        id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: aggregate-data
+          name: aggregate-data-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.bundle.outputs.bundle_path }}/
           if-no-files-found: error
-          path: |
-            datos/*.csv
-            datos/latest/*.csv
-            datos/history/**/*.csv
-            datos/metadata/*.json
-            datos/metadata/**/*.json
-            frontend/assets/data/*.csv
-            frontend/assets/data/*.json
-
-      - name: ETL aggregate summary
-        if: always()
-        run: |
-          echo "## ETL Aggregate Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "- GitHub job: ${{ needs.job_github.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- StackOverflow job: ${{ needs.job_stackoverflow.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Reddit job: ${{ needs.job_reddit.outputs.status || 'ok' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Aggregate status: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          retention-days: 9
 
   job_publish:
     name: Publish Data
+    if: ${{ always() && needs.job_aggregate.result == 'success' && needs.job_github.result == 'success' && needs.job_stackoverflow.result == 'success' && needs.job_reddit.result == 'skipped' }}
+    needs: [job_github, job_stackoverflow, job_reddit, job_aggregate]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs:
-      - job_aggregate
-      - job_reddit
-    if: ${{ needs.job_aggregate.result == 'success' }}
-    permissions:
-      contents: write
-
+    timeout-minutes: 30
     steps:
-      - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-
-      - name: Download aggregate artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          name: aggregate-data
-          path: artifact_payload
-
-      - name: Restore aggregated files into workspace
-        shell: bash
-        run: |
-          python scripts/materialize_etl_artifacts.py --project-root . artifact_payload
-
-      - name: Commit updated data
-        id: commit_data
-        shell: bash
-        run: |
-          TARGET_BRANCH="${GITHUB_REF_NAME}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add datos/ frontend/assets/data/
-          if git diff --staged --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No data changes to commit." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git commit -m "data: refresh CSV outputs"
-          git pull --rebase origin "$TARGET_BRANCH"
-          git push origin "HEAD:$TARGET_BRANCH"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Publish summary
-        if: always()
-        run: |
-          echo "## ETL Publish Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Aggregate gate: ${{ needs.job_aggregate.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Reddit status: ${{ needs.job_reddit.outputs.status || 'ok' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Data committed: ${{ steps.commit_data.outputs.changed || 'false' }}" >> "$GITHUB_STEP_SUMMARY"
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -r backend/requirements.lock
+      - name: Obtain scoped GitHub App token
+        id: app
+        env:
+          TTAP_APP_ID: ${{ vars.TTAP_APP_ID }}
+          TTAP_APP_INSTALLATION_ID: ${{ vars.TTAP_APP_INSTALLATION_ID }}
+          TTAP_APP_PRIVATE_KEY: ${{ secrets.TTAP_APP_PRIVATE_KEY }}
+        run: node scripts/weekly_app_token.cjs
+      - name: Re-admit and publish one weekly pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TTAP_PUBLISH_TOKEN: ${{ steps.app.outputs.token }}
+          TTAP_AGGREGATE_ARTIFACT_ID: ${{ needs.job_aggregate.outputs.artifact_id }}
+          TTAP_GITHUB_SOURCE_ARTIFACT_ID: ${{ needs.job_github.outputs.artifact_id }}
+          TTAP_STACKOVERFLOW_SOURCE_ARTIFACT_ID: ${{ needs.job_stackoverflow.outputs.artifact_id }}
+          TTAP_GITHUB_RECOVERY_EVIDENCE: ${{ needs.job_github.outputs.evidence }}
+          TTAP_STACKOVERFLOW_RECOVERY_EVIDENCE: ${{ needs.job_stackoverflow.outputs.evidence }}
+        run: python -m scripts.run_weekly_publish

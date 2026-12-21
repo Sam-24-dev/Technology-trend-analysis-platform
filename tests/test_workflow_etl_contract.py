@@ -1,195 +1,145 @@
-import re
+﻿"""Protect the weekly recovery workflow and its source-artifact boundaries."""
+
 from pathlib import Path
 
+import pytest
 
-WORKFLOW_PATH = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "etl_semanal.yml"
+from quality.source_freshness import REQUIRED_SOURCE_DATASETS
+from quality.weekly_artifact_integrity import CORE_UI_PATHS
+from scripts.run_recovery_source import validate_source_evidence
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW_PATH = ROOT / ".github/workflows/etl_semanal.yml"
+
+
+def test_source_jobs_refuse_dispatch_outside_main():
+    content = WORKFLOW_PATH.read_text(encoding="utf-8-sig")
+    github = content.split("  job_github:", 1)[1].split("  job_stackoverflow:", 1)[0]
+    stackoverflow = content.split("  job_stackoverflow:", 1)[1].split("  job_reddit:", 1)[0]
+    assert "if: ${{ github.ref == 'refs/heads/main' }}" in github
+    assert "if: ${{ github.ref == 'refs/heads/main' }}" in stackoverflow
 
 
 def _load_workflow_text():
-    return WORKFLOW_PATH.read_text(encoding="utf-8")
+    return WORKFLOW_PATH.read_text(encoding="utf-8-sig")
+
+
+def _job(content, name, next_name=None):
+    value = content.split(f"  {name}:", 1)[1]
+    return value.split(f"  {next_name}:", 1)[0] if next_name else value
+
+
+def _evidence(source):
+    names = REQUIRED_SOURCE_DATASETS[source]
+    return {"summaries": [{"dataset": name, "row_count": 1, "quality_status": "pass",
+                           "updated_at_utc": "2026-12-14T00:00:00Z"} for name in names],
+            "sha256": {f"datos/latest/{name}.csv": "a" * 64 for name in names}}
 
 
 def test_workflow_has_parallel_source_jobs_and_aggregate_dependency_graph():
     content = _load_workflow_text()
-
-    for job_name in ("job_github", "job_stackoverflow", "job_reddit", "job_aggregate", "job_publish"):
-        assert f"{job_name}:" in content
-
-    aggregate_needs_pattern = (
-        r"job_aggregate:\s*(?:.|\n)*?needs:\s*"
-        r"\n\s*-\s*job_github"
-        r"\n\s*-\s*job_stackoverflow"
-        r"\n\s*-\s*job_reddit"
-    )
-    assert re.search(aggregate_needs_pattern, content, flags=re.MULTILINE)
+    for name in ("job_github", "job_stackoverflow", "job_reddit", "job_aggregate", "job_publish"):
+        assert f"  {name}:" in content
+    aggregate = _job(content, "job_aggregate", "job_publish")
+    assert "needs: [job_github, job_stackoverflow, job_reddit]" in aggregate
+    assert "needs.job_github.result == 'success'" in aggregate
+    assert "needs.job_stackoverflow.result == 'success'" in aggregate
+    assert "needs.job_reddit.result == 'skipped'" in aggregate
 
 
 def test_workflow_artifact_handoff_contract_is_defined():
     content = _load_workflow_text()
-
-    assert "name: github-data" in content
-    assert "name: stackoverflow-data" in content
-    assert "name: reddit-data" in content
-    assert "name: aggregate-data" in content
-
-    assert "Download GitHub artifacts" in content
-    assert "Download StackOverflow artifacts" in content
-    assert "Download Reddit artifacts" in content
-    assert "Download aggregate artifacts" in content
-    assert "if-no-files-found: error" in content
-    assert "python scripts/materialize_etl_artifacts.py" in content
-    assert "python scripts/check_bridge_integrity.py" in content
-    assert "python scripts/download_valid_aggregate_artifact.py" in content
-    assert "python scripts/hydrate_aggregate_history_seed.py --project-root ." in content
-    assert "python scripts/restore_reddit_baseline.py" in content
-    assert "steps.previous_history.outputs.expect_previous_history == '1'" in content
-    assert "dawidd6/action-download-artifact" not in content
-    assert "Stage Reddit artifact payload" in content
-    assert "artifact_payload/reddit" in content
+    for source in ("github", "stackoverflow", "aggregate"):
+        assert f"name: {source}-data-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}" in content
+    assert content.count("if-no-files-found: error") == 3
+    assert "python -m scripts.stage_weekly_source --source github" in content
+    assert "python -m scripts.stage_weekly_source --source stackoverflow" in content
+    assert "TTAP_AGGREGATE_ARTIFACT_ID: ${{ needs.job_aggregate.outputs.artifact_id }}" in content
+    assert "python -m scripts.run_weekly_aggregate" in content
+    assert "python -m scripts.run_weekly_publish" in content
+    assert "name: reddit-data" not in content
 
 
 def test_workflow_handoffs_required_github_monthly_dataset():
-    content = _load_workflow_text()
-
-    for path in (
-        "datos/github_commits_frameworks_monthly.csv",
-        "datos/latest/github_commits_frameworks_monthly.csv",
-        "datos/history/**/github_commits_frameworks_monthly.csv",
-    ):
-        assert path in content
-
-    required_block = content.split("for required in \\", maxsplit=1)[1].split("; do", maxsplit=1)[0]
-    assert "github_commits_frameworks_monthly.csv" in required_block
+    dataset = "github_commits_frameworks_monthly"
+    assert dataset in REQUIRED_SOURCE_DATASETS["github"]
+    evidence = _evidence("github")
+    evidence["sha256"].pop(f"datos/latest/{dataset}.csv")
+    with pytest.raises(ValueError):
+        validate_source_evidence("github", evidence)
 
 
 def test_workflow_handoffs_required_github_ai_insights_dataset():
-    content = _load_workflow_text()
-
-    required_block = content.split("for required in \\", maxsplit=1)[1].split("; do", maxsplit=1)[0]
-    assert "github_ai_repos_insights.csv" in required_block
+    dataset = "github_ai_repos_insights"
+    assert dataset in REQUIRED_SOURCE_DATASETS["github"]
+    evidence = _evidence("github")
+    evidence["summaries"] = [item for item in evidence["summaries"] if item["dataset"] != dataset]
+    with pytest.raises(ValueError):
+        validate_source_evidence("github", evidence)
 
 
 def test_workflow_publish_gate_and_bridge_asset_paths():
     content = _load_workflow_text()
+    publish = _job(content, "job_publish")
+    assert "needs.job_aggregate.result == 'success'" in publish
+    assert "needs.job_github.result == 'success'" in publish
+    assert "needs.job_stackoverflow.result == 'success'" in publish
+    assert "needs.job_reddit.result == 'skipped'" in publish
+    assert "git push" not in publish and "git add" not in publish
+    for name in ("github_lenguajes.csv", "so_volumen_preguntas.csv", "run_manifest.json"):
+        assert f"frontend/assets/data/{name}" in CORE_UI_PATHS
+    assert not any("reddit" in path or "trend_score" in path for path in CORE_UI_PATHS)
 
-    assert "if: ${{ needs.job_aggregate.result == 'success' }}" in content
-    assert "Enforce frontend assets policy (strict)" in content
-    assert "python scripts/check_frontend_assets.py --mode strict --root ." in content
-    assert "frontend/assets/data/*.json" in content
-    assert "python scripts/materialize_etl_artifacts.py --project-root . artifact_payload" in content
-    assert "frontend/assets/data/github_lenguajes.csv" in content
-    assert "frontend/assets/data/so_volumen_preguntas.csv" in content
-    assert "frontend/assets/data/reddit_temas_emergentes.csv" in content
-    assert "frontend/assets/data/run_manifest.json" in content
 
-
-def test_workflow_enables_dual_write_and_bridge_flags():
+def test_workflow_uses_strict_latest_only_source_outputs():
     content = _load_workflow_text()
-
-    assert 'DATA_WRITE_LEGACY_CSV: "1"' in content
+    assert 'TTAP_RECOVERY_STRICT: "1"' in content
+    assert 'DATA_WRITE_LEGACY_CSV: "0"' in content
     assert 'DATA_WRITE_LATEST_CSV: "1"' in content
-    assert 'DATA_WRITE_HISTORY_CSV: "1"' in content
-    assert 'EXPORT_HISTORY_BRIDGE_JSON: "1"' in content
-    assert 'USE_PUBLIC_RUN_MANIFEST: "1"' in content
-    assert "REQUIRE_FRONTEND_METADATA:" in content
-    assert 'FRONTEND_ASSETS_POLICY_MODE: "strict"' in content
-    assert 'TREND_SCORE_ENGINE: "duckdb"' in content
+    assert 'DATA_WRITE_HISTORY_CSV: "0"' in content
+    assert 'EXPORT_HISTORY_BRIDGE_JSON: "0"' in content
+    assert "backend/trend_score.py" not in content
 
 
-def test_workflow_regenerates_manifest_after_final_reddit_fallback_bridges():
+def test_workflow_generates_manifest_from_verified_recovery_bundle():
     content = _load_workflow_text()
-
-    assert "Sync CSVs to frontend assets" in content
-    assert "python backend/sync_assets.py" in content
-    assert "Regenerate final run manifest from canonical bridges" in content
-    assert "--from-final-bridges" in content
-    assert "--output-dir frontend/assets/data" in content
-    assert "--output-dir datos/metadata/remote_assets" in content
+    aggregate = _job(content, "job_aggregate", "job_publish")
+    assert aggregate.index("python -m scripts.run_weekly_aggregate") < aggregate.index("Upload exact-attempt aggregate")
+    assert "TTAP_GITHUB_RECOVERY_EVIDENCE:" in aggregate
+    assert "TTAP_STACKOVERFLOW_RECOVERY_EVIDENCE:" in aggregate
+    assert "frontend/assets/data/run_manifest.json" in CORE_UI_PATHS
 
 
 def test_workflow_no_longer_downloads_nltk_data():
-    content = _load_workflow_text()
-
-    assert "Download NLTK data" not in content
+    assert "Download NLTK data" not in _load_workflow_text()
 
 
 def test_weekly_schedule_avoids_top_of_hour_and_keeps_publish_safeguards():
     content = _load_workflow_text()
-
     assert 'cron: "17 8 * * 1"' in content
     assert "workflow_dispatch:" in content
-    assert "group: etl-pipeline" in content
-    assert "cancel-in-progress: false" in content
-    assert "Enforce canonical source freshness guard" in content
-    assert "python scripts/check_source_freshness.py --project-root ." in content
+    assert "group: etl-pipeline" in content and "cancel-in-progress: false" in content
+    assert "python -m scripts.run_weekly_aggregate" in content
+    assert "python -m scripts.run_weekly_publish" in content
 
 
-def test_workflow_reddit_job_resets_stale_outputs_and_requires_fresh_latest_files():
+def test_workflow_reddit_absence_is_explicit_and_does_not_create_package():
     content = _load_workflow_text()
-
-    assert "Reset Reddit workspace outputs" in content
-    assert "Stage Reddit artifact payload" in content
-    assert "if: always()" in content
-    assert "Reddit ETL produced no fresh latest/history outputs" in content
-    assert "reddit_status.json" in content
-    assert "datos/latest/reddit_sentimiento_frameworks.csv" in content
-    assert "datos/latest/reddit_temas_emergentes.csv" in content
-    assert "datos/latest/interseccion_github_reddit.csv" in content
-    assert "Snapshot repo Reddit baseline" in content
-    assert "Restore Reddit source baseline on fallback" in content
-    assert "Restore previous Reddit bridges on source fallback" in content
-    assert "reddit_temas_history.json" in content
-    assert "reddit_interseccion_history.json" in content
-    assert "reddit_sentimiento_public.json" in content
+    reddit = _job(content, "job_reddit", "job_aggregate")
+    assert "if: ${{ false }}" in reddit
+    assert "reddit-data" not in reddit and "backend/reddit_etl.py" not in reddit
+    assert "needs.job_reddit.result == 'skipped'" in _job(content, "job_aggregate", "job_publish")
 
 
-def test_workflow_rebuilds_home_from_final_bridges_only_on_reddit_fallback():
+def test_workflow_home_highlights_come_from_verified_core_bundle():
+    assert "frontend/assets/data/home_highlights.json" in CORE_UI_PATHS
+    assert "python -m scripts.run_weekly_aggregate" in _load_workflow_text()
+    assert not any("trend_score" in path for path in CORE_UI_PATHS)
+
+
+def test_workflow_never_derives_intersection_from_unavailable_reddit():
     content = _load_workflow_text()
-    fallback_condition = (
-        "if: ${{ always() && steps.package_selection.outputs.selected != 'true' && "
-        "(needs.job_reddit.outputs.status != 'ok' || "
-        "steps.reddit_baseline_guard.outputs.use_repo_baseline != 'false') }}"
-    )
-
-    restore_offset = content.index("Restore previous Reddit bridges on source fallback")
-    rebuild_offset = content.index("Rebuild home highlights from final bridges")
-    manifest_offset = content.index("Regenerate final run manifest from canonical bridges")
-    integrity_offset = content.index("Enforce bridge integrity gate")
-
-    assert restore_offset < rebuild_offset < manifest_offset < integrity_offset
-    assert content.count(fallback_condition) >= 4
-    assert "--rebuild-home-from frontend/assets/data" in content
-    assert "--rebuild-home-from datos/metadata/remote_assets" in content
-
-
-def test_intersection_is_derived_only_after_fresh_source_selection():
-    content = _load_workflow_text()
-    github_job = content.split("  job_github:", 1)[1].split("  job_stackoverflow:", 1)[0]
-    reddit_job = content.split("  job_reddit:", 1)[1].split("  job_aggregate:", 1)[0]
-    aggregate = content.split("  job_aggregate:", 1)[1].split("  job_publish:", 1)[0]
-
-    assert github_job.index("Reset intersection GitHub inputs") < github_job.index("Run GitHub ETL")
-    assert github_job.index("Verify fresh intersection GitHub inputs") < github_job.index("Upload GitHub artifacts")
-    assert "datos/github_repos_2025.csv" in github_job
-    assert "datos/github_commits_frameworks.csv" in github_job
-    status_block = reddit_job.split("if [ $code -ne 0 ]; then", 1)[1].split('echo "status=ok"', 1)[0]
-    stage_block = reddit_job.split("Stage Reddit artifact payload", 1)[1]
-    assert "interseccion_github_reddit.csv" not in status_block
-    assert "interseccion_github_reddit.csv" not in stage_block
-    assert "datos/history/interseccion" not in stage_block
-
-    assert aggregate.index("Materialize source outputs") < aggregate.index("Guard Reddit baseline coverage")
-    assert aggregate.index("Guard Reddit baseline coverage") < aggregate.index("Derive fresh Reddit intersection")
-    assert aggregate.index("Derive fresh Reddit intersection") < aggregate.index("Run Trend Score")
-    assert "--intersection-only" in aggregate
-    assert "--github-artifact-root artifacts/github" in aggregate
-    assert "--reddit-artifact-root artifacts/reddit" in aggregate
-    assert "needs.job_reddit.outputs.status == 'ok'" in aggregate
-    assert "steps.reddit_baseline_guard.outputs.use_repo_baseline == 'false'" in aggregate
-    assert aggregate.index("Sync CSVs to frontend assets") < aggregate.index("Verify final intersection outputs")
-    assert aggregate.index("Verify final intersection outputs") < aggregate.index("Upload aggregate artifacts")
-    assert aggregate.index("Verify final intersection outputs") < aggregate.index("Regenerate final run manifest")
-    assert aggregate.index("Regenerate final run manifest") < aggregate.index("Verify aggregate outputs")
-    assert aggregate.index("Verify aggregate outputs") < aggregate.index("Enforce bridge integrity gate")
-    assert aggregate.index("Enforce bridge integrity gate") < aggregate.index("Enforce canonical source freshness guard")
-    assert aggregate.index("Enforce canonical source freshness guard") < aggregate.index("Upload aggregate artifacts")
+    assert "--intersection-only" not in content
+    assert "backend/reddit_etl.py" not in content
+    assert "backend/trend_score.py" not in content
+    assert not any("reddit" in path for path in CORE_UI_PATHS)

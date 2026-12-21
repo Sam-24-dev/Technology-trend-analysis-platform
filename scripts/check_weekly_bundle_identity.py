@@ -11,19 +11,21 @@ from scripts.check_etl_run_admission import _get, admit
 
 def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
                                  trusted_inventory, window_start_utc, window_end_utc,
-                                 include_attempt_started=False, historical=False):
+                                 include_attempt_started=False, historical=False, phase="publish"):
     """Use authenticated transport and independently pinned inventory from the caller."""
     if type(artifact_id) is not int or artifact_id <= 0:
         raise ValueError("Invalid expected artifact ID")
     if type(include_attempt_started) is not bool:
         raise TypeError("Invalid attempt-time selection")
+    if phase not in ("publish", "deploy", "recover"):
+        raise ValueError("Invalid identity verification phase")
     start = parse_recovery_utc(window_start_utc)
     end = parse_recovery_utc(window_end_utc)
     if start >= end:
         raise ValueError("Invalid run window")
     args = {"native_ids": {"aggregate": artifact_id}, "community_unavailable": True,
             "reddit_status": "unavailable"}
-    before = admit(transport, expected, "publish", **args)
+    before = admit(transport, expected, phase, **args)
     if len(before.artifacts) != 1 or before.artifacts[0][:2] != ("aggregate", artifact_id):
         raise ValueError("Unexpected admitted artifact")
     run_path = f"/repos/{expected.repository}/actions/runs/{expected.run_id}"
@@ -32,6 +34,10 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
         identity = {"id": expected.run_id, "run_attempt": expected.attempt,
                     "workflow_id": expected.workflow_id, "head_sha": expected.sha,
                     "head_branch": expected.branch, "path": expected.path}
+        if phase == "recover":
+            identity.pop("run_attempt")
+            if type(run.get("run_attempt")) is not int or run["run_attempt"] < expected.attempt:
+                raise ValueError("Original attempt is unavailable")
         if any(type(run.get(key)) is not type(value) or run[key] != value
                for key, value in identity.items()):
             raise ValueError("Run identity mismatch")
@@ -39,7 +45,7 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
             repo = run.get(key)
             if not isinstance(repo, dict) or type(repo.get("id")) is not int or repo["id"] != expected.repository_id or repo.get("full_name") != expected.repository:
                 raise ValueError("Run repository mismatch")
-        if (run.get("status"), run.get("conclusion")) != before.state:
+        if phase != "recover" and (run.get("status"), run.get("conclusion")) != before.state:
             raise ValueError("Run state changed during verification")
         created = parse_recovery_utc(run.get("created_at"))
         if not start <= created < end:
@@ -69,7 +75,7 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
     digest = before.artifacts[0][2]
     verify_core_ui_archive(archive, trusted_archive_sha256=digest.removeprefix("sha256:"),
                            trusted_inventory=trusted_inventory, historical=historical)
-    after = admit(transport, expected, "publish", **args)
+    after = admit(transport, expected, phase, **args)
     if after != before:
         raise ValueError("Artifact identity changed during verification")
     if checked_attempt() != started:

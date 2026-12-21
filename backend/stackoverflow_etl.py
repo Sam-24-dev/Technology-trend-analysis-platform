@@ -11,7 +11,7 @@ import json
 import requests
 import pandas as pd
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 import calendar
 
 from config.settings import (
@@ -23,7 +23,7 @@ from config.settings import (
     REQUEST_MEDIUM_DELAY_SECONDS, REQUEST_SHORT_DELAY_SECONDS
 )
 from exceptions import ETLExtractionError
-from base_etl import BaseETL
+from base_etl import BaseETL, strict_recovery_requested
 
 
 class StackOverflowETL(BaseETL):
@@ -32,8 +32,8 @@ class StackOverflowETL(BaseETL):
     LEGACY_TREND_LANGUAGES = ("python", "javascript", "typescript")
     TRENDS_BRIDGE_TOP_N = 5
 
-    def __init__(self):
-        super().__init__("stackoverflow")
+    def __init__(self, *, strict_recovery=False):
+        super().__init__("stackoverflow", strict_recovery=strict_recovery)
 
     def definir_pasos(self):
         """Define los pasos del ETL de StackOverflow."""
@@ -70,7 +70,11 @@ class StackOverflowETL(BaseETL):
                     timeout=REQUEST_TIMEOUT_SECONDS,
                 )
                 if response.status_code == 200:
-                    return response.json().get('total', 0)
+                    payload = response.json()
+                    if self.strict_recovery and (not isinstance(payload, dict)
+                            or type(payload.get('total')) is not int or payload['total'] < 0):
+                        raise ETLExtractionError("StackOverflow API returned an invalid total")
+                    return payload.get('total', 0)
 
                 self.logger.error(f"Error API {response.status_code}: {response.text}")
             except requests.exceptions.RequestException:
@@ -99,6 +103,8 @@ class StackOverflowETL(BaseETL):
             try:
                 total = self.get_total_count(params)
             except ETLExtractionError as e:
+                if self.strict_recovery:
+                    raise
                 self.logger.warning(f"   No se pudo obtener datos para {lang}: {e}")
                 total = 0
                 errores += 1
@@ -143,6 +149,8 @@ class StackOverflowETL(BaseETL):
                 accepted_questions = self.get_total_count(params_accepted)
                 time.sleep(REQUEST_SHORT_DELAY_SECONDS)
             except ETLExtractionError as e:
+                if self.strict_recovery:
+                    raise
                 self.logger.warning(f"   No se pudo obtener datos para {fw}: {e}")
                 total_questions = 0
                 accepted_questions = 0
@@ -181,14 +189,15 @@ class StackOverflowETL(BaseETL):
             nombre_mes = calendar.month_abbr[mes_idx]
             mes_label = f"{year}-{mes_idx:02d}"
 
-            start_date = datetime(year, mes_idx, 1)
+            observation_zone = UTC if self.strict_recovery else None
+            start_date = datetime(year, mes_idx, 1, tzinfo=observation_zone)
             last_day = calendar.monthrange(year, mes_idx)[1]
-            end_date = datetime(year, mes_idx, last_day, 23, 59, 59)
+            end_date = datetime(year, mes_idx, last_day, 23, 59, 59, tzinfo=observation_zone)
 
             ts_start = int(start_date.timestamp())
             ts_end = int(end_date.timestamp())
 
-            if start_date > datetime.now():
+            if start_date > datetime.now(observation_zone):
                 self.logger.info(f"   Saltando {nombre_mes} {year} (futuro)...")
                 row = {'mes': mes_label}
                 for legacy_lang in self.LEGACY_TREND_LANGUAGES:
@@ -212,6 +221,8 @@ class StackOverflowETL(BaseETL):
                 try:
                     count = self.get_total_count(params)
                 except ETLExtractionError as e:
+                    if self.strict_recovery:
+                        raise
                     self.logger.warning(f"   Error en {nombre_mes}/{lang}: {e}")
                     count = 0
                 monthly_counts[lang] = count
@@ -286,7 +297,7 @@ class StackOverflowETL(BaseETL):
 
 def main():
     """Punto de entrada para el pipeline ETL de StackOverflow."""
-    etl = StackOverflowETL()
+    etl = StackOverflowETL(strict_recovery=strict_recovery_requested())
     etl.ejecutar()
 
 

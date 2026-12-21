@@ -143,6 +143,33 @@ def test_opt_in_unavailable_requires_skipped_job_and_no_presented_reddit_artifac
               native_ids={"aggregate": 104}, community_unavailable=True)
 
 
+@pytest.mark.parametrize("phase", ["aggregate", "publish", "deploy"])
+@pytest.mark.parametrize("source", ["github", "stackoverflow"])
+def test_unavailable_recovery_requires_exact_phase_and_successful_sources(api, phase, source):
+    api["jobs"][2]["conclusion"] = "skipped"
+    api["artifacts"] = [item for item in api["artifacts"] if not item["name"].startswith("reddit-data-")]
+    if phase == "deploy":
+        api["run"].update(status="completed", conclusion="success")
+    ids = {"github": 101, "stackoverflow": 102} if phase == "aggregate" else {"aggregate": 104}
+    result = admit(api["transport"], EXPECTED, phase, reddit_status="unavailable",
+                   native_ids=ids, community_unavailable=True)
+    assert len(result.artifacts) == (2 if phase == "aggregate" else 1)
+    next(job for job in api["jobs"] if job["name"] == JOBS[source])["conclusion"] = "failure"
+    with pytest.raises(ValueError, match=f"Required job not admitted: {source}"):
+        admit(api["transport"], EXPECTED, phase, reddit_status="unavailable",
+              native_ids=ids, community_unavailable=True)
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "timed_out", "cancelled"])
+def test_unavailable_deploy_rejects_unsuccessful_completed_run(api, conclusion):
+    api["run"].update(status="completed", conclusion=conclusion)
+    api["jobs"][2]["conclusion"] = "skipped"
+    api["artifacts"] = [item for item in api["artifacts"] if not item["name"].startswith("reddit-data-")]
+    with pytest.raises(ValueError):
+        admit(api["transport"], EXPECTED, "deploy", reddit_status="unavailable",
+              native_ids={"aggregate": 104}, community_unavailable=True)
+
+
 @pytest.mark.parametrize("damage", ["missing", "legacy", "duplicate", "expired", "digest", "identity"])
 def test_artifact_rejections(api, damage):
     if damage == "missing":

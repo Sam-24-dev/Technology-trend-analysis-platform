@@ -24,7 +24,7 @@ from config.settings import (
     REQUEST_PAGE_DELAY_SECONDS, REQUEST_MEDIUM_DELAY_SECONDS, REQUEST_SHORT_DELAY_SECONDS
 )
 from exceptions import ETLExtractionError, ETLValidationError
-from base_etl import BaseETL
+from base_etl import BaseETL, strict_recovery_requested
 
 
 class GitHubETL(BaseETL):
@@ -46,8 +46,8 @@ class GitHubETL(BaseETL):
         "anthropic", "prompt", "rag", "vector db",
     ]
 
-    def __init__(self):
-        super().__init__("github")
+    def __init__(self, *, strict_recovery=False):
+        super().__init__("github", strict_recovery=strict_recovery)
         self.df_repos = None
 
     def definir_pasos(self):
@@ -328,6 +328,8 @@ class GitHubETL(BaseETL):
                         break
 
                 if response is None or response.status_code != 200:
+                    if self.strict_recovery:
+                        raise ETLExtractionError("GitHub repository search failed")
                     fallos_consecutivos += 1
                     if fallos_consecutivos >= max_fallos_consecutivos:
                         self.logger.error(
@@ -338,7 +340,16 @@ class GitHubETL(BaseETL):
                     continue
 
                 fallos_consecutivos = 0
-                items = response.json().get("items", [])
+                payload = response.json()
+                if self.strict_recovery and (not isinstance(payload, dict)
+                        or payload.get("incomplete_results") is not False
+                        or type(payload.get("total_count")) is not int
+                        or payload["total_count"] < 0 or not isinstance(payload.get("items"), list)):
+                    raise ETLExtractionError("GitHub repository search is incomplete")
+                items = payload.get("items", [])
+                if self.strict_recovery and len(items) != min(
+                        PER_PAGE, max(0, payload["total_count"] - (page - 1) * PER_PAGE)):
+                    raise ETLExtractionError("GitHub repository search page is incomplete")
                 if not items:
                     break
 
@@ -578,7 +589,12 @@ class GitHubETL(BaseETL):
                 continue
 
             if response.status_code == 200:
-                return int(response.json().get("total_count", 0))
+                payload = response.json()
+                if self.strict_recovery and (not isinstance(payload, dict)
+                        or payload.get("incomplete_results") is not False
+                        or type(payload.get("total_count")) is not int or payload["total_count"] < 0):
+                    raise ETLExtractionError("GitHub search count is incomplete")
+                return int(payload.get("total_count", 0))
 
             if response.status_code == 403 and self.esperar_rate_limit(response):
                 continue
@@ -589,11 +605,15 @@ class GitHubETL(BaseETL):
                 query,
             )
             time.sleep(HTTP_RETRY_BACKOFF_SECONDS * (retry + 1))
+        if self.strict_recovery:
+            raise ETLExtractionError("GitHub search count failed")
         return 0
 
     def _count_releases_since(self, repo_path):
         since_ref = pd.to_datetime(FECHA_INICIO_ISO, errors="coerce", utc=True)
         if pd.isna(since_ref):
+            if self.strict_recovery:
+                raise ETLExtractionError("Invalid release observation window")
             return 0
 
         releases_count = 0
@@ -612,6 +632,8 @@ class GitHubETL(BaseETL):
                     repo_path,
                     exc,
                 )
+                if self.strict_recovery:
+                    raise ETLExtractionError("GitHub releases request failed") from exc
                 break
 
             if response.status_code != 200:
@@ -622,9 +644,16 @@ class GitHubETL(BaseETL):
                     repo_path,
                     response.status_code,
                 )
+                if self.strict_recovery:
+                    raise ETLExtractionError("GitHub releases request failed")
                 break
 
             releases = response.json()
+            if self.strict_recovery and not isinstance(releases, list):
+                raise ETLExtractionError("Invalid GitHub releases response")
+            if (self.strict_recovery and len(releases) < 100
+                    and 'rel="next"' in response.headers.get("Link", "")):
+                raise ETLExtractionError("GitHub releases pagination is incomplete")
             if not isinstance(releases, list) or not releases:
                 break
 
@@ -639,6 +668,8 @@ class GitHubETL(BaseETL):
 
             if len(releases) < 100:
                 break
+            if self.strict_recovery and page == 10:
+                raise ETLExtractionError("GitHub releases pagination limit reached")
             page += 1
             time.sleep(REQUEST_SHORT_DELAY_SECONDS)
 
@@ -653,6 +684,7 @@ class GitHubETL(BaseETL):
         page = 1
         monthly_counts = {}
         unique_contributors = set()
+        seen_commits = set()
 
         while True:
             params["page"] = page
@@ -665,6 +697,8 @@ class GitHubETL(BaseETL):
                 )
             except requests.exceptions.RequestException as exc:
                 self.logger.error("  Error de red para %s: %s", framework, exc)
+                if self.strict_recovery:
+                    raise ETLExtractionError("GitHub commits request failed") from exc
                 break
 
             if response.status_code != 200:
@@ -675,19 +709,32 @@ class GitHubETL(BaseETL):
                     framework,
                     response.status_code,
                 )
+                if self.strict_recovery:
+                    raise ETLExtractionError("GitHub commits request failed")
                 break
 
             commits = response.json()
+            if self.strict_recovery and not isinstance(commits, list):
+                raise ETLExtractionError("Invalid GitHub commits response")
+            if self.strict_recovery and not commits and 'rel="next"' in response.headers.get("Link", ""):
+                raise ETLExtractionError("GitHub commits pagination is incomplete")
             if not commits:
                 break
 
             total_commits += len(commits)
             for commit in commits:
+                if self.strict_recovery:
+                    sha = commit.get("sha") if isinstance(commit, dict) else None
+                    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in seen_commits:
+                        raise ETLExtractionError("GitHub commit identity is invalid or duplicated")
+                    seen_commits.add(sha)
                 commit_author = commit.get("commit", {}).get("author", {}) or {}
                 commit_committer = commit.get("commit", {}).get("committer", {}) or {}
                 month_label = self._safe_month_label(
                     commit_author.get("date") or commit_committer.get("date")
                 )
+                if self.strict_recovery and not month_label:
+                    raise ETLExtractionError("GitHub commit has no valid date")
                 if month_label:
                     monthly_counts[month_label] = monthly_counts.get(month_label, 0) + 1
 
@@ -704,6 +751,9 @@ class GitHubETL(BaseETL):
             page += 1
             time.sleep(REQUEST_MEDIUM_DELAY_SECONDS)
             if page > 50:
+                if (self.strict_recovery and (len(commits) == 100
+                        or 'rel="next"' in response.headers.get("Link", ""))):
+                    raise ETLExtractionError("GitHub commits pagination limit reached")
                 break
 
         merged_prs = self._count_search_items(
@@ -892,13 +942,20 @@ class GitHubETL(BaseETL):
                     time.sleep(HTTP_RETRY_BACKOFF_SECONDS * (attempt + 1))
 
             if success and response:
-                contributors = len(response.json())
+                contributor_items = response.json()
+                if self.strict_recovery and not isinstance(contributor_items, list):
+                    raise ETLExtractionError("Invalid GitHub contributors response")
+                contributors = len(contributor_items)
 
                 link_header = response.headers.get("Link", "")
                 if "last" in link_header:
                     match = re.search(r'page=(\d+)>; rel="last"', link_header)
                     if match:
                         contributors = int(match.group(1))
+                    elif self.strict_recovery:
+                        raise ETLExtractionError("Invalid GitHub contributors pagination")
+                elif self.strict_recovery and 'rel="next"' in link_header:
+                    raise ETLExtractionError("Incomplete GitHub contributors pagination")
 
                 correlacion_data.append({
                     "repo_name": repo_name,
@@ -908,6 +965,8 @@ class GitHubETL(BaseETL):
                 })
                 self.logger.info(f"    {contributors} contributors")
             else:
+                if self.strict_recovery:
+                    raise ETLExtractionError("GitHub contributors request failed")
                 self.logger.warning("    No se pudo obtener contributors")
                 correlacion_data.append({
                     "repo_name": repo_name,
@@ -937,7 +996,7 @@ class GitHubETL(BaseETL):
 
 def main():
     """Punto de entrada para el pipeline ETL de GitHub."""
-    etl = GitHubETL()
+    etl = GitHubETL(strict_recovery=strict_recovery_requested())
     etl.ejecutar()
 
 

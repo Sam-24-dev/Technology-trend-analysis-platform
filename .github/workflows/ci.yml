@@ -39,6 +39,9 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/ -v
 
+      - name: Test weekly App token handling
+        run: node --test tests/test_weekly_app_token.cjs
+
   frontend_quality:
     name: Frontend quality
     runs-on: ubuntu-latest

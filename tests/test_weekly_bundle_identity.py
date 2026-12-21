@@ -44,6 +44,21 @@ def test_exact_run_attempt_and_archive_identity(api, files):
     assert result.artifacts[0][1] == 104
 
 
+def test_completed_success_can_be_rechecked_for_deploy(api, files):
+    api["run"].update(status="completed", conclusion="success")
+    archive, inventory = archive_and_inventory(files)
+    result = invoke(api, archive, inventory, phase="deploy")
+    assert result.phase == "deploy"
+    assert result.state == ("completed", "success")
+
+
+@pytest.mark.parametrize("phase", ["aggregate", "history", "invalid"])
+def test_identity_rejects_unrelated_phases(api, files, phase):
+    archive, inventory = archive_and_inventory(files)
+    with pytest.raises(ValueError, match="Invalid identity verification phase"):
+        invoke(api, archive, inventory, phase=phase)
+
+
 @pytest.mark.parametrize("change", ["attempt", "base", "artifact", "expired", "window", "digest", "late_attempt"])
 def test_wrong_binding_never_verifies(api, files, change):
     archive, inventory = archive_and_inventory(files)

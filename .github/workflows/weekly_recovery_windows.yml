@@ -1,0 +1,119 @@
+name: Weekly Recovery Windows Tests
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-backend:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Check out the exact PR head
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Install locked dependencies
+        run: python -m pip install -r backend/requirements.lock detect-secrets==1.5.0
+      - name: Validate full backend in an isolated temporary profile
+        shell: python
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import hashlib, importlib.metadata as md, os, platform, re, subprocess, sys, tempfile, time
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
+          lines = ['## Windows backend validation']
+          def record():
+              with summary.open('a', encoding='utf-8') as stream:
+                  stream.write('\n'.join(lines) + '\n')
+          def run(args, env=None, timeout=300):
+              return subprocess.run(args, env=env, timeout=timeout, capture_output=True,
+                                    text=True, encoding='utf-8', errors='replace', check=False)
+          try:
+              sha = run(['git', 'rev-parse', 'HEAD'])
+              tree = run(['git', 'rev-parse', 'HEAD^{tree}'])
+              expected = os.environ['EXPECTED_HEAD']
+              if (platform.system() != 'Windows' or sys.version_info[:2] != (3, 11)
+                      or not re.fullmatch('[0-9a-f]{40}', expected) or sha.returncode or tree.returncode
+                      or sha.stdout.strip() != expected or not re.fullmatch('[0-9a-f]{40}', tree.stdout.strip())):
+                  raise ValueError('Candidate or runtime identity mismatch')
+              lines.extend([f'- HEAD: `{expected}`', f'- Tree: `{tree.stdout.strip()}`',
+                            f'- Python: `{platform.python_version()}`'])
+              pins = [m.groups() for line in Path('backend/requirements.lock').read_text(encoding='utf-8').splitlines()
+                      if (m := re.fullmatch(r'([A-Za-z0-9_.-]+)==([^\s;#]+)', line.strip()))]
+              if not pins or len({name.lower().replace('_', '-') for name, _ in pins}) != len(pins):
+                  raise ValueError('Invalid lock pin inventory')
+              if any(md.version(name) != version for name, version in pins) or run([sys.executable, '-m', 'pip', 'check']).returncode:
+                  raise ValueError('Installed packages differ from the lock')
+              lines.append(f'- Exact lock pins: `{len(pins)}/{len(pins)}`; pip check passed')
+              root = Path(tempfile.mkdtemp(prefix='weekly-windows-', dir=os.environ['RUNNER_TEMP']))
+              home = root / 'home'
+              local, roaming, scratch = home / 'AppData/Local', home / 'AppData/Roaming', home / 'AppData/Local/Temp'
+              for directory in (local, roaming, scratch, home / 'Documents'):
+                  directory.mkdir(parents=True, exist_ok=True)
+              allowed = ('SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'PROGRAMDATA',
+                         'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE')
+              env = {key: os.environ[key] for key in allowed if key in os.environ}
+              drive, tail = os.path.splitdrive(str(home))
+              core = Path(env['SYSTEMROOT']) / 'System32/WindowsPowerShell/v1.0/Modules'
+              if not core.is_dir():
+                  raise ValueError('Windows core PowerShell modules are unavailable')
+              env.update(HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(local), APPDATA=str(roaming),
+                         TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch), HOMEDRIVE=drive, HOMEPATH=tail,
+                         PSMODULEPATH=str(core) + r'\.', PSModuleAnalysisCachePath=str(home / 'module-analysis-cache'),
+                         GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0',
+                         PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1', PIP_NO_CACHE_DIR='1')
+              collected = run([sys.executable, '-m', 'pytest', 'tests/', '--collect-only', '-q'], env=env, timeout=300)
+              nodes = []
+              for line in collected.stdout.splitlines():
+                  if line.startswith(('tests/', 'tests\\')) and '::' in line:
+                      filename, separator, case = line.strip().partition('::')
+                      nodes.append(filename.replace('\\', '/') + separator + case)
+              if collected.returncode or not nodes or len(nodes) != len(set(nodes)):
+                  raise ValueError('Invalid collected test inventory')
+              junit = root / 'backend.xml'
+              started = time.monotonic()
+              result = run([sys.executable, '-m', 'pytest', 'tests/', '-ra', '--junitxml=' + str(junit),
+                            '--basetemp=' + str(root / 'pytest')], env=env, timeout=2100)
+              elapsed = time.monotonic() - started
+              raw = junit.read_bytes()
+              cases = ET.fromstring(raw).findall('.//testcase')
+              statuses = {}
+              for case in cases:
+                  parts = case.get('classname', '').split('.')
+                  if len(parts) < 2 or parts[0] != 'tests':
+                      raise ValueError('Invalid JUnit test identity')
+                  node = '/'.join(parts[:2]) + '.py' + ''.join('::' + part for part in parts[2:]) + '::' + case.get('name', '')
+                  state = next((tag for tag in ('error', 'failure', 'skipped') if case.find(tag) is not None), 'passed')
+                  if node in statuses:
+                      raise ValueError('Duplicate JUnit test identity')
+                  statuses[node] = state
+              counts = {name: list(statuses.values()).count(name) for name in ('passed', 'failure', 'error', 'skipped')}
+              lines.extend([f'- Collected: `{len(nodes)}`; JUnit: `{len(cases)}`',
+                            f'- Passed: `{counts["passed"]}`; failed: `{counts["failure"]}`; '
+                            f'errors: `{counts["error"]}`; skipped: `{counts["skipped"]}`',
+                            f'- Duration: `{elapsed:.2f}s`; pytest exit: `{result.returncode}`',
+                            f'- Temporary JUnit SHA-256: `{hashlib.sha256(raw).hexdigest()}`'])
+              for node, state in statuses.items():
+                  if state != 'passed':
+                      safe = re.sub(r'[^A-Za-z0-9_./:\[\],=+\\ -]', '?', node)[:240]
+                      lines.append(f'- {state}: `{safe}`')
+              if result.returncode or set(nodes) != set(statuses) or len(cases) != len(nodes) or any(
+                      counts[name] for name in ('failure', 'error', 'skipped')):
+                  raise ValueError('Windows backend validation did not pass')
+          except Exception as exc:
+              lines.append(f'- Validation error type: `{type(exc).__name__}`')
+              record()
+              raise SystemExit(1)
+          record()
