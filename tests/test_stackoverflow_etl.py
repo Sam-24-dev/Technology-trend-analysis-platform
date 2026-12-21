@@ -13,8 +13,11 @@ import pytest
 import pandas as pd
 from unittest.mock import patch, MagicMock
 import requests
+from datetime import UTC, datetime
+import stackoverflow_etl
 from stackoverflow_etl import StackOverflowETL
 from config.settings import SO_TOP_LANGUAGES
+from exceptions import ETLExtractionError
 
 
 @pytest.fixture
@@ -23,6 +26,57 @@ def etl():
     instance = StackOverflowETL()
     instance.configurar_logging()
     return instance
+
+
+@pytest.mark.parametrize("payload", [{}, {"total": None}, {"total": True}, {"total": -1}])
+def test_strict_recovery_rejects_invalid_api_totals(monkeypatch, payload):
+    extractor = StackOverflowETL(strict_recovery=True)
+    response = MagicMock(status_code=200)
+    response.json.return_value = payload
+    monkeypatch.setattr("stackoverflow_etl.requests.get", lambda *args, **kwargs: response)
+    with pytest.raises(ETLExtractionError, match="invalid total"):
+        extractor.get_total_count({"site": "stackoverflow"})
+
+
+def test_strict_recovery_accepts_a_measured_zero(monkeypatch):
+    extractor = StackOverflowETL(strict_recovery=True)
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"total": 0}
+    monkeypatch.setattr("stackoverflow_etl.requests.get", lambda *args, **kwargs: response)
+    assert extractor.get_total_count({"site": "stackoverflow"}) == 0
+
+
+@pytest.mark.parametrize("method", ["extraer_volumen_preguntas", "calcular_tasa_aceptacion",
+                                   "generar_tendencias_mensuales"])
+def test_strict_recovery_rejects_partial_query_failures(monkeypatch, method):
+    extractor = StackOverflowETL(strict_recovery=True)
+    answers = iter([12, ETLExtractionError("synthetic query failure")])
+    def next_answer(params):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(extractor, "get_total_count", next_answer)
+    monkeypatch.setattr("stackoverflow_etl.time.sleep", lambda delay: None)
+    written = []
+    monkeypatch.setattr(extractor, "guardar_csv", lambda *args: written.append(args))
+    with pytest.raises(ETLExtractionError, match="synthetic query failure"):
+        getattr(extractor, method)()
+    assert not written
+
+
+def test_strict_monthly_query_uses_utc_boundaries(monkeypatch):
+    extractor = StackOverflowETL(strict_recovery=True)
+    calls = []
+    def capture(params):
+        calls.append(params)
+        raise ETLExtractionError("stop after captured query")
+    monkeypatch.setattr(extractor, "get_total_count", capture)
+    with pytest.raises(ETLExtractionError, match="captured query"):
+        extractor.generar_tendencias_mensuales()
+    start = stackoverflow_etl.FECHA_INICIO
+    expected = datetime(start.year, start.month, 1, tzinfo=UTC)
+    assert calls[0]["fromdate"] == int(expected.timestamp())
 
 
 class TestDefinirPasos:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -59,6 +60,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-file-kb", type=int, default=150, help="Max size per file in KB")
     parser.add_argument("--max-total-kb", type=int, default=600, help="Max total assets/data size in KB")
     parser.add_argument("--max-critical-kb", type=int, default=250, help="Max critical route assets size in KB")
+    parser.add_argument("--references-root", type=Path, help="Optional trusted frontend/lib directory")
     return parser
 
 
@@ -93,6 +95,54 @@ def _sum_sizes(paths: Iterable[Path]) -> int:
     return sum(path.stat().st_size for path in paths if path.exists())
 
 
+def _recovery_assets(manifest_path: Path) -> tuple[set[str] | None, list[str]]:
+    """Select an exact recovery allowlist only after public-contract validation."""
+    if not manifest_path.is_file():
+        return None, []
+    try:
+        text = manifest_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None, ["run manifest cannot be read"]
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate manifest key")
+        return result
+    try:
+        payload = json.loads(text, object_pairs_hook=unique,
+                             parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")))
+    except (ValueError, RecursionError):
+        if any(marker in text for marker in ('"community_status"', '"historical_datasets"', '"trend_score_status"',
+                                              '"1.1.0"')):
+            return None, ["invalid recovery run manifest"]
+        return None, []
+    if not isinstance(payload, dict):
+        return None, []
+    recovery_fields = {"community_status", "historical_datasets", "trend_score_status"}
+    if payload.get("manifest_version") != "1.1.0" and not recovery_fields.intersection(payload):
+        return None, []
+    backend = str(Path(__file__).resolve().parents[1] / "backend")
+    if backend not in sys.path:
+        sys.path.insert(0, backend)
+    from config.run_manifest_public_contract import validate_public_run_manifest
+    from quality.source_freshness import FINAL_REDDIT_BRIDGES, REQUIRED_SOURCE_DATASETS
+
+    try:
+        valid, _ = validate_public_run_manifest(payload)
+    except (TypeError, ValueError, KeyError):
+        return None, ["invalid recovery run manifest"]
+    if not valid:
+        return None, ["invalid recovery run manifest"]
+    reddit_csv = {f"{name}.csv" for name in REQUIRED_SOURCE_DATASETS["reddit"]}
+    reddit_json = {name for name, _ in FINAL_REDDIT_BRIDGES.values()}
+    required = ASSET_ALLOWLIST - {"trend_score.csv", "trend_score_history.json", "technology_profiles.json"}
+    if payload["community_status"] == "unavailable":
+        required -= reddit_csv | reddit_json
+    elif payload["community_status"] == "historical":
+        required -= reddit_csv
+    return required, []
+
+
 def run_policy_check(
     *,
     root: Path,
@@ -100,30 +150,34 @@ def run_policy_check(
     max_file_kb: int,
     max_total_kb: int,
     max_critical_kb: int,
+    references_root: Path | None = None,
 ) -> int:
     asset_dir = root / "frontend" / "assets" / "data"
-    frontend_lib_dir = root / "frontend" / "lib"
+    frontend_lib_dir = references_root if references_root is not None else root / "frontend" / "lib"
 
     assets = _collect_assets(asset_dir)
     references = _collect_data_asset_references(frontend_lib_dir)
 
-    issues: list[str] = []
+    recovery_assets, issues = _recovery_assets(asset_dir / "run_manifest.json")
+    required_assets = ASSET_REQUIRED if recovery_assets is None else recovery_assets
+    allowed_assets = ASSET_ALLOWLIST if recovery_assets is None else recovery_assets
 
-    missing_required = sorted(ASSET_REQUIRED - set(assets.keys()))
+    missing_required = sorted(required_assets - set(assets.keys()))
     for file_name in missing_required:
         issues.append(f"required asset missing: frontend/assets/data/{file_name}")
 
-    extra_assets = sorted(set(assets.keys()) - ASSET_ALLOWLIST)
+    extra_assets = sorted(set(assets.keys()) - allowed_assets)
     for file_name in extra_assets:
         issues.append(f"asset not allowlisted: frontend/assets/data/{file_name}")
 
-    referenced_missing = sorted(references - set(assets.keys()))
+    unavailable_references = set() if recovery_assets is None else ASSET_ALLOWLIST - allowed_assets
+    referenced_missing = sorted(references - set(assets.keys()) - unavailable_references)
     for file_name in referenced_missing:
         issues.append(f"code references missing asset: assets/data/{file_name}")
 
     allowlisted_not_referenced = sorted(
         file_name
-        for file_name in ASSET_ALLOWLIST
+        for file_name in allowed_assets
         if file_name in assets and file_name not in references
     )
     for file_name in allowlisted_not_referenced:
@@ -163,6 +217,16 @@ def run_policy_check(
     return 0
 
 
+def enforce_recovery_asset_policy(*, root: Path, references_root: Path) -> None:
+    """Require the standard strict budgets for a verified recovery bundle."""
+    recovery, issues = _recovery_assets(root / "frontend/assets/data/run_manifest.json")
+    if recovery is None or issues:
+        raise ValueError("A valid recovery manifest is required for asset admission")
+    if run_policy_check(root=root, mode="strict", max_file_kb=150, max_total_kb=600,
+                        max_critical_kb=250, references_root=references_root) != 0:
+        raise ValueError("Recovery frontend assets violate the strict policy")
+
+
 def main() -> int:
     args = _build_parser().parse_args()
     return run_policy_check(
@@ -171,6 +235,7 @@ def main() -> int:
         max_file_kb=args.max_file_kb,
         max_total_kb=args.max_total_kb,
         max_critical_kb=args.max_critical_kb,
+        references_root=args.references_root,
     )
 
 

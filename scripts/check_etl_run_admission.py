@@ -118,6 +118,8 @@ def _run(transport, expected, phase):
     allowed = (("in_progress", None),) if phase in ("aggregate", "publish") else (
         ("completed", "success"), ("completed", "failure"), ("completed", "timed_out"))
     _require(state in allowed, "Run cancelled, unknown or inappropriate for phase")
+    if phase == "reconstruct":
+        _require(state == ("completed", "success"), "Completed reconstruction run must have succeeded")
     return root, state
 
 
@@ -131,11 +133,13 @@ def recheck(transport, admission):
 def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
           community_unavailable=False):
     """Reject legacy by default; future callers must deploy the trusted suffixed-name contract."""
-    _require(phase in ("aggregate", "publish", "deploy", "history"), "Unknown phase")
+    _require(phase in ("aggregate", "publish", "deploy", "history", "reconstruct"), "Unknown phase")
     _require(type(community_unavailable) is bool, "Invalid recovery selection")
     if community_unavailable:
-        _require(phase == "publish" and reddit_status == "unavailable", "Invalid unavailable recovery")
+        _require(phase in ("aggregate", "publish", "deploy", "reconstruct") and reddit_status == "unavailable",
+                 "Invalid unavailable recovery")
     else:
+        _require(phase != "reconstruct", "Reconstruction requires unavailable recovery")
         _require(reddit_status in (None, "", "unknown", "failed", "ok"), "Unknown Reddit output")
     native_ids = {} if native_ids is None else native_ids
     _require(isinstance(native_ids, dict) and all(k in JOBS and _positive(v)
@@ -143,6 +147,8 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
     if community_unavailable:
         _require("reddit" not in native_ids, "Unavailable Reddit native artifact was presented")
     root, state = _run(transport, expected, phase)
+    if community_unavailable and phase == "deploy":
+        _require(state == ("completed", "success"), "Completed recovery run must have succeeded")
     jobs = _collection(transport, f"{root}/attempts/{expected.attempt}/jobs", "jobs")
     by_name = {}
     for job in jobs:
@@ -154,7 +160,7 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
                  and job.get("head_sha") == expected.sha, "Job identity mismatch")
         by_name[name] = job
     required = ("github", "stackoverflow", "reddit") + (() if phase == "aggregate" else ("aggregate",))
-    if phase in ("deploy", "history"):
+    if phase in ("deploy", "history", "reconstruct"):
         required += ("publish",)
     for source in required:
         job = by_name.get(JOBS[source], {})
@@ -170,7 +176,7 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
         _require(not any(a["name"] == f"reddit-data-{expected.run_id}-{expected.attempt}"
                          for a in artifacts), "Unavailable Reddit artifact was presented")
     selected = []
-    sources = ("github", "stackoverflow", "reddit") if phase == "aggregate" else ("aggregate",)
+    sources = ("github", "stackoverflow", "reddit") if phase in ("aggregate", "reconstruct") else ("aggregate",)
     remote = False
     for source in sources:
         name = f"{source}-data-{expected.run_id}-{expected.attempt}"
@@ -187,7 +193,7 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
                  and binding[k] == v for k, v in identity.items()), "Artifact identity mismatch")
         _require(artifact.get("expired") is False and isinstance(artifact.get("digest"), str)
                  and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"]), "Invalid artifact digest/state")
-        if phase in ("aggregate", "publish") or source in native_ids:
+        if phase in ("aggregate", "publish", "reconstruct") or source in native_ids:
             _require(native_ids.get(source) == artifact["id"], "Native artifact ID mismatch")
         selected.append((source, artifact["id"], artifact["digest"]))
         remote = source == "reddit" or remote

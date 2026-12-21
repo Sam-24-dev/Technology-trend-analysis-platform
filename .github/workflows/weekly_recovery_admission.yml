@@ -1,0 +1,39 @@
+name: Weekly Recovery Admission
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  actions: read
+  checks: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: weekly-recovery-admission-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  admission:
+    name: Verify weekly recovery head
+    if: ${{ startsWith(github.head_ref, 'data/weekly-recovery-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out trusted base
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Install locked dependencies
+        run: python -m pip install -r backend/requirements.lock
+      - name: Admit exact weekly pull request head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m scripts.run_weekly_pr_admission

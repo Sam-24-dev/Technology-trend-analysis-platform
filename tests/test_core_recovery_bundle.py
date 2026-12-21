@@ -288,6 +288,26 @@ def test_ui_assets_from_realistic_core_without_history(realistic_core, tmp_path,
         clock=context["clock"],
     )
     assert checked.artifacts[0][1] == 104
+    api["run"].update(status="completed", conclusion="success")
+    attempt.update(status="completed", conclusion="success")
+    deployed = check_weekly_recovery_bundle(
+        transport, EXPECTED, artifact_id=104, archive=archive, phase="deploy",
+        trusted_inventory=inventory, trusted_summaries=context["canonical_summaries"],
+        window_start_utc="2026-12-13T23:00:00Z", window_end_utc="2026-12-15T00:00:00Z",
+        clock=context["clock"],
+    )
+    assert deployed.state == ("completed", "success")
+    earliest_deploy = min(datetime.fromisoformat(s["updated_at_utc"])
+                          for s in context["canonical_summaries"])
+    with pytest.raises(ValueError, match="stale"):
+        check_weekly_recovery_bundle(
+            transport, EXPECTED, artifact_id=104, archive=archive, phase="deploy",
+            trusted_inventory=inventory, trusted_summaries=context["canonical_summaries"],
+            window_start_utc="2026-12-13T23:00:00Z", window_end_utc="2026-12-15T00:00:00Z",
+            clock=lambda: earliest_deploy + timedelta(hours=192, seconds=1),
+        )
+    api["run"].update(status="in_progress", conclusion=None)
+    attempt.update(status="in_progress", conclusion=None)
     attempt["run_started_at"] = "2026-12-14T01:00:00Z"
     with pytest.raises(ValueError, match="outside the producer attempt window"):
         check_weekly_recovery_bundle(
@@ -381,6 +401,24 @@ def test_ui_assets_from_realistic_core_without_history(realistic_core, tmp_path,
                         "sha256": dict(historical_proof["sha256"])}
     intersection = "frontend/assets/data/reddit_interseccion_history.json"
     del incomplete_proof["sha256"][intersection]
+    api["run"].update(status="completed", conclusion="success")
+    attempt.update(status="completed", conclusion="success")
+    historical_deploy = check_weekly_recovery_bundle(
+        transport, EXPECTED, artifact_id=104, archive=historical_zip, phase="deploy",
+        trusted_inventory=historical_inventory, trusted_summaries=context["canonical_summaries"],
+        window_start_utc="2026-12-13T23:00:00Z", window_end_utc="2026-12-15T00:00:00Z",
+        clock=context["clock"], trusted_historical_archive=historical_proof,
+    )
+    assert historical_deploy.state == ("completed", "success")
+    with pytest.raises(ValueError, match="historical archive identity"):
+        check_weekly_recovery_bundle(
+            transport, EXPECTED, artifact_id=104, archive=historical_zip, phase="deploy",
+            trusted_inventory=historical_inventory, trusted_summaries=context["canonical_summaries"],
+            window_start_utc="2026-12-13T23:00:00Z", window_end_utc="2026-12-15T00:00:00Z",
+            clock=context["clock"], trusted_historical_archive=incomplete_proof,
+        )
+    api["run"].update(status="in_progress", conclusion=None)
+    attempt.update(status="in_progress", conclusion=None)
     with pytest.raises(ValueError, match="historical archive identity"):
         verify_weekly_bundle_content(historical_zip,
             trusted_archive_sha256=hashlib.sha256(historical_zip).hexdigest(),

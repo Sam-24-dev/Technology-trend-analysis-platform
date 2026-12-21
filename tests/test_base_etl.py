@@ -1,5 +1,10 @@
 import pandas as pd
 import pytest
+import hashlib
+import stat
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 
 import base_etl
 from base_etl import BaseETL
@@ -66,6 +71,119 @@ def test_ejecutar_continues_after_validation_error(monkeypatch):
     etl.ejecutar()
 
     assert called["step2"] is True
+
+
+@pytest.mark.parametrize("error", [ETLExtractionError("partial"), ETLValidationError("invalid"),
+                                  RuntimeError("unexpected")])
+def test_strict_recovery_stops_after_any_failed_step(monkeypatch, error):
+    called = []
+    def fail():
+        raise error
+    etl = DummyETL([("failed", fail), ("next", lambda: called.append(True))])
+    etl.strict_recovery = True
+    monkeypatch.setattr(etl, "configurar_logging", lambda: None)
+    with pytest.raises(SystemExit) as exc:
+        etl.ejecutar()
+    assert exc.value.code == 1
+    assert not called
+
+
+def test_strict_source_evidence_binds_actual_writes_and_rejects_mutation(tmp_path, monkeypatch):
+    outputs = {
+        "so_volumen": ("so_volumen_preguntas", pd.DataFrame({"lenguaje": ["Python"], "preguntas_nuevas_2025": [1]})),
+        "so_aceptacion": ("so_tasa_aceptacion", pd.DataFrame({"tecnologia": ["React"], "total_preguntas": [1],
+            "respuestas_aceptadas": [1], "tasa_aceptacion_pct": [100.0]})),
+        "so_tendencias": ("so_tendencias_mensuales", pd.DataFrame({"mes": ["2026-12"], "python": [1],
+            "javascript": [1], "typescript": [1]})),
+    }
+    monkeypatch.setattr(base_etl, "ARCHIVOS_SALIDA", {key: tmp_path / (name + ".csv")
+                                                     for key, (name, _) in outputs.items()})
+    monkeypatch.setattr(base_etl, "get_latest_output_path", lambda key: tmp_path / (outputs[key][0] + ".csv"))
+    monkeypatch.setattr(base_etl, "DATOS_LATEST_DIR", tmp_path)
+    _configure_write_flags(monkeypatch, legacy=False, latest=True, history=False)
+    etl = DummyETL([])
+    etl.nombre = "stackoverflow"
+    etl.strict_recovery = True
+    etl._steps = [(key, lambda key=key: etl.guardar_csv(outputs[key][1], key)) for key in outputs]
+    monkeypatch.setattr(etl, "configurar_logging", lambda: None)
+    with pytest.raises(ETLValidationError, match="unavailable"):
+        etl.recovery_evidence()
+    before = datetime.now(UTC)
+    etl.ejecutar()
+    after = datetime.now(UTC)
+    evidence = etl.recovery_evidence()
+    assert len(evidence["summaries"]) == 3
+    for summary in evidence["summaries"]:
+        name = summary["dataset"]
+        at = datetime.fromisoformat(summary["updated_at_utc"])
+        assert before <= at <= after
+        assert summary["quality_status"] == "pass" and summary["row_count"] == 1
+        assert evidence["sha256"]["datos/latest/" + name + ".csv"] == hashlib.sha256(
+            (tmp_path / (name + ".csv")).read_bytes()).hexdigest()
+    successful_steps = etl._steps
+    def logging_failure():
+        raise OSError("synthetic logging failure")
+    monkeypatch.setattr(etl, "configurar_logging", logging_failure)
+    with pytest.raises(OSError, match="logging failure"):
+        etl.ejecutar()
+    with pytest.raises(ETLValidationError, match="unavailable"):
+        etl.recovery_evidence()
+    monkeypatch.setattr(etl, "configurar_logging", lambda: None)
+    etl.ejecutar()
+    def fail():
+        raise ETLExtractionError("synthetic failed rerun")
+    etl._steps = [("failed", fail)]
+    with pytest.raises(SystemExit):
+        etl.ejecutar()
+    with pytest.raises(ETLValidationError, match="unavailable"):
+        etl.recovery_evidence()
+    etl._steps = successful_steps
+    etl.ejecutar()
+    (tmp_path / "so_volumen_preguntas.csv").write_text("tampered", encoding="utf-8")
+    with pytest.raises(ETLValidationError, match="changed after observation"):
+        etl.recovery_evidence()
+
+
+def test_strict_source_without_all_expected_writes_fails(monkeypatch):
+    etl = DummyETL([("successful but no output", lambda: None)])
+    etl.nombre = "stackoverflow"
+    etl.strict_recovery = True
+    monkeypatch.setattr(etl, "configurar_logging", lambda: None)
+    with pytest.raises(SystemExit) as exc:
+        etl.ejecutar()
+    assert exc.value.code == 1
+    with pytest.raises(ETLValidationError, match="unavailable"):
+        etl.recovery_evidence()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_strict_write_rejects_duplicate_or_link_before_overwriting(tmp_path, monkeypatch, linked):
+    name = "so_volumen_preguntas.csv"
+    path = tmp_path / name
+    monkeypatch.setattr(base_etl, "ARCHIVOS_SALIDA", {"so_volumen": path})
+    monkeypatch.setattr(base_etl, "get_latest_output_path", lambda _key: path)
+    monkeypatch.setattr(base_etl, "DATOS_LATEST_DIR", tmp_path)
+    _configure_write_flags(monkeypatch, legacy=False, latest=True, history=False)
+    etl = DummyETL([])
+    etl.nombre = "stackoverflow"
+    etl.strict_recovery = True
+    frame = pd.DataFrame({"lenguaje": ["Python"], "preguntas_nuevas_2025": [1]})
+    if linked:
+        original_lstat = Path.lstat
+        def fake_lstat(candidate, *args, **kwargs):
+            if candidate == path:
+                return SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0)
+            return original_lstat(candidate, *args, **kwargs)
+        monkeypatch.setattr(Path, "lstat", fake_lstat)
+        with pytest.raises(ETLValidationError, match="Linked recovery output"):
+            etl.guardar_csv(frame, "so_volumen")
+        assert not path.exists()
+    else:
+        etl.guardar_csv(frame, "so_volumen")
+        original = path.read_bytes()
+        with pytest.raises(ETLValidationError, match="duplicate"):
+            etl.guardar_csv(pd.DataFrame({"lenguaje": ["Python"], "preguntas_nuevas_2025": [9]}), "so_volumen")
+        assert path.read_bytes() == original
 
 
 def test_guardar_csv_writes_file_when_route_exists(tmp_path, monkeypatch):

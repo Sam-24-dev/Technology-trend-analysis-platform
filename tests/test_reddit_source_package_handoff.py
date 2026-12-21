@@ -53,11 +53,11 @@ def test_same_run_remote_priority_leaves_package_inert(handoff):
 
 
 @pytest.mark.parametrize(("handoff", "baseline", "accepted"), [(255, 301, False), (256, 301, True), (255, 300, True)], indirect=["handoff"])
-def test_coverage_ceiling_is_shared_by_remote_guard_and_package(handoff, baseline, accepted):
+def test_coverage_ceiling_is_enforced_by_package(handoff, baseline, accepted):
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/etl_semanal.yml").read_text(encoding="utf-8")
-    assert all(rule in workflow for rule in ("min_percent = 85",
-        "minimum_mentions = (baseline_total * min_percent + 99) // 100",
-        "source_total < minimum_mentions", "--minimum-mentions \"${{ steps.reddit_baseline_guard.outputs.minimum_mentions }}\""))
+    reddit_job = workflow.split("  job_reddit:", 1)[1].split("  job_aggregate:", 1)[0]
+    assert "if: ${{ false }}" in reddit_job
+    assert "reddit_source_package" not in reddit_job
     assert select_package(*handoff, DATE, remote_accepted=False,
                           minimum_mentions=(baseline * 85 + 99) // 100, now=NOW) is accepted
 
@@ -228,12 +228,11 @@ def test_final_package_metadata_uses_collection_time_and_both_roots(handoff):
 def test_workflow_never_uploads_before_final_package_gates():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/etl_semanal.yml").read_text(encoding="utf-8")
     aggregate = workflow.split("  job_aggregate:", 1)[1].split("  job_publish:", 1)[0]
-    steps = (
-        "Snapshot repo Reddit baseline", "Materialize source outputs", "Select reviewed Reddit package",
-        "Derive package Reddit intersection", "Sync CSVs to frontend assets", "Finalize package provenance",
-        "Enforce bridge integrity gate", "Enforce canonical source freshness guard", "Upload aggregate artifacts",
-    )
-    assert [aggregate.index(step) for step in steps] == sorted(aggregate.index(step) for step in steps)
-    assert "steps.package_selection.outputs.selected != 'true'" in aggregate
-    assert "steps.package_selection.outputs.selected == 'true'" in aggregate
-    assert workflow.index("if: ${{ needs.job_aggregate.result == 'success' }}") > workflow.index("Upload aggregate artifacts")
+    assert aggregate.index("python -m scripts.run_weekly_aggregate") < aggregate.index("Upload exact-attempt aggregate")
+    assert "needs.job_github.result == 'success'" in aggregate
+    assert "needs.job_stackoverflow.result == 'success'" in aggregate
+    assert "needs.job_reddit.result == 'skipped'" in aggregate
+    assert "github.run_id }}-${{ github.run_attempt" in aggregate
+    publish = workflow.split("  job_publish:", 1)[1]
+    assert "needs.job_aggregate.result == 'success'" in publish
+    assert "python -m scripts.run_weekly_publish" in publish

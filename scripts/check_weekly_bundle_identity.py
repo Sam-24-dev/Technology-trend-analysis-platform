@@ -11,19 +11,21 @@ from scripts.check_etl_run_admission import _get, admit
 
 def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
                                  trusted_inventory, window_start_utc, window_end_utc,
-                                 include_attempt_started=False, historical=False):
+                                 include_attempt_started=False, historical=False, phase="publish"):
     """Use authenticated transport and independently pinned inventory from the caller."""
     if type(artifact_id) is not int or artifact_id <= 0:
         raise ValueError("Invalid expected artifact ID")
     if type(include_attempt_started) is not bool:
         raise TypeError("Invalid attempt-time selection")
+    if phase not in ("publish", "deploy"):
+        raise ValueError("Invalid identity verification phase")
     start = parse_recovery_utc(window_start_utc)
     end = parse_recovery_utc(window_end_utc)
     if start >= end:
         raise ValueError("Invalid run window")
     args = {"native_ids": {"aggregate": artifact_id}, "community_unavailable": True,
             "reddit_status": "unavailable"}
-    before = admit(transport, expected, "publish", **args)
+    before = admit(transport, expected, phase, **args)
     if len(before.artifacts) != 1 or before.artifacts[0][:2] != ("aggregate", artifact_id):
         raise ValueError("Unexpected admitted artifact")
     run_path = f"/repos/{expected.repository}/actions/runs/{expected.run_id}"
@@ -69,7 +71,7 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
     digest = before.artifacts[0][2]
     verify_core_ui_archive(archive, trusted_archive_sha256=digest.removeprefix("sha256:"),
                            trusted_inventory=trusted_inventory, historical=historical)
-    after = admit(transport, expected, "publish", **args)
+    after = admit(transport, expected, phase, **args)
     if after != before:
         raise ValueError("Artifact identity changed during verification")
     if checked_attempt() != started:
