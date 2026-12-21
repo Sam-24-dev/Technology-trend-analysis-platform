@@ -11,8 +11,8 @@ jobs:
   windows-validation:
     runs-on: windows-2022
     env:
-      EXPECTED_SHA_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/1b85513016ceadaed8055a81cdce0581c4fc3690
-      EXPECTED_TREE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/trees/10ed593833fe6fb5916c16a85d9b917b3771b82b
+      EXPECTED_SHA_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/f4fba2e49f8de8aaf028466e2e2daf9d07e8839d
+      EXPECTED_TREE_URL: https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/trees/db07adf1da8277bc409a055ba5e07a09a80d8415
     timeout-minutes: 60
     defaults:
       run:

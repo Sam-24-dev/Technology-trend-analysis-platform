@@ -47,6 +47,27 @@ def test_lost_pr_response_reconciles_without_duplicate(interrupted, monkeypatch)
     assert len(publisher.prs) == 1
 
 
+def test_failed_pr_creation_is_recovered_by_later_execution(active_run, api, tmp_path, monkeypatch):
+    reader, publisher, _, context = active_run
+    original = publisher.create_pull_request
+    def unavailable(*args):
+        raise OSError("synthetic PR creation failure")
+    monkeypatch.setattr(publisher, "create_pull_request", unavailable)
+    with pytest.raises(OSError):
+        run_weekly_publish.main()
+    branch_before = dict(publisher.branches)
+    assert len(branch_before) == 1 and not publisher.prs
+    api["run"].update(status="completed", conclusion="failure")
+    reader.attempt.update(status="completed", conclusion="failure")
+    next(j for j in api["jobs"] if j["name"] == JOBS["publish"])["conclusion"] = "failure"
+    monkeypatch.setattr(publisher, "create_pull_request", original)
+    result = recover_weekly_publication(reader, publisher, repository="owner/repo", repository_id=10,
+        workflow_id=20, base_sha="a" * 40, branch=BRANCH, output_root=tmp_path,
+        clock=context["clock"], current=(31, 1))
+    assert result["number"] == 1 and len(publisher.prs) == 1
+    assert publisher.branches == branch_before
+
+
 def test_concurrent_reconciliation_reuses_the_winner(interrupted, monkeypatch):
     reader, publisher, args, _ = interrupted
     original = publisher.create_pull_request
