@@ -12,6 +12,14 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_PATH = ROOT / ".github/workflows/etl_semanal.yml"
 
 
+def test_source_jobs_refuse_dispatch_outside_main():
+    content = WORKFLOW_PATH.read_text(encoding="utf-8-sig")
+    github = content.split("  job_github:", 1)[1].split("  job_stackoverflow:", 1)[0]
+    stackoverflow = content.split("  job_stackoverflow:", 1)[1].split("  job_reddit:", 1)[0]
+    assert "if: ${{ github.ref == 'refs/heads/main' }}" in github
+    assert "if: ${{ github.ref == 'refs/heads/main' }}" in stackoverflow
+
+
 def _load_workflow_text():
     return WORKFLOW_PATH.read_text(encoding="utf-8-sig")
 

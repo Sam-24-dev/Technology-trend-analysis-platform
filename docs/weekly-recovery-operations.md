@@ -7,6 +7,9 @@ the repository rules and the first controlled run are independently approved.
 ## Data path
 
 The weekly workflow schedules Monday at 08:17 UTC and supports manual dispatch.
+Its source jobs refuse a dispatch on a ref other than `main`. This guard is not
+an access-control boundary against an actor who can modify the dispatched
+workflow itself; restrict workflow dispatch and secret access accordingly.
 GitHub and Stack Overflow extraction are mandatory; no current Reddit source
 job runs. The authenticated base commit supplies historical Reddit only when
 its independently pinned receipt, source files and three bridges validate.

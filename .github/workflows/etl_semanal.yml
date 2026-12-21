@@ -24,6 +24,7 @@ env:
 jobs:
   job_github:
     name: Source - GitHub
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -58,6 +59,7 @@ jobs:
 
   job_stackoverflow:
     name: Source - StackOverflow
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
