@@ -108,15 +108,32 @@ def _run(transport, expected, phase):
     run, _ = _get(transport, root)
     identity = dict(id=expected.run_id, run_attempt=expected.attempt, workflow_id=expected.workflow_id,
                     path=expected.path, head_branch=expected.branch, head_sha=expected.sha)
-    _require(all(type(run.get(k)) is type(v) and run[k] == v for k, v in identity.items()), "Run drift")
+    recovering = phase in ("recover", "recover_sources")
+    root_identity = {k: v for k, v in identity.items() if k != "run_attempt"} if recovering else identity
+    _require(all(type(run.get(k)) is type(v) and run[k] == v for k, v in root_identity.items()), "Run drift")
     for key in ("repository", "head_repository"):
         repository = run.get(key)
         _require(isinstance(repository, dict) and type(repository.get("id")) is int
                  and repository["id"] == expected.repository_id
                  and repository.get("full_name") == expected.repository, "Repository drift")
+    if recovering:
+        _require(_positive(run.get("run_attempt")) and run["run_attempt"] >= expected.attempt,
+                 "Original attempt is not present in the run")
+        root_attempt, root_state = run["run_attempt"], (run.get("status"), run.get("conclusion"))
+        run, _ = _get(transport, root + f"/attempts/{expected.attempt}")
+        if root_attempt == expected.attempt:
+            _require(root_state == (run.get("status"), run.get("conclusion")), "Run and attempt state disagree")
+        _require(all(type(run.get(k)) is type(v) and run[k] == v for k, v in identity.items()), "Attempt drift")
+        for key in ("repository", "head_repository"):
+            repo = run.get(key)
+            _require(isinstance(repo, dict) and type(repo.get("id")) is int
+                     and repo["id"] == expected.repository_id and repo.get("full_name") == expected.repository,
+                     "Attempt repository drift")
     state = run.get("status"), run.get("conclusion")
     allowed = (("in_progress", None),) if phase in ("aggregate", "publish") else (
         ("completed", "success"), ("completed", "failure"), ("completed", "timed_out"))
+    if recovering:
+        allowed += (("completed", "cancelled"),)
     _require(state in allowed, "Run cancelled, unknown or inappropriate for phase")
     if phase == "reconstruct":
         _require(state == ("completed", "success"), "Completed reconstruction run must have succeeded")
@@ -133,13 +150,13 @@ def recheck(transport, admission):
 def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
           community_unavailable=False):
     """Reject legacy by default; future callers must deploy the trusted suffixed-name contract."""
-    _require(phase in ("aggregate", "publish", "deploy", "history", "reconstruct"), "Unknown phase")
+    _require(phase in ("aggregate", "publish", "deploy", "history", "reconstruct", "recover", "recover_sources"), "Unknown phase")
     _require(type(community_unavailable) is bool, "Invalid recovery selection")
     if community_unavailable:
-        _require(phase in ("aggregate", "publish", "deploy", "reconstruct") and reddit_status == "unavailable",
+        _require(phase in ("aggregate", "publish", "deploy", "reconstruct", "recover", "recover_sources") and reddit_status == "unavailable",
                  "Invalid unavailable recovery")
     else:
-        _require(phase != "reconstruct", "Reconstruction requires unavailable recovery")
+        _require(phase not in ("reconstruct", "recover", "recover_sources"), "Reconstruction requires unavailable recovery")
         _require(reddit_status in (None, "", "unknown", "failed", "ok"), "Unknown Reddit output")
     native_ids = {} if native_ids is None else native_ids
     _require(isinstance(native_ids, dict) and all(k in JOBS and _positive(v)
@@ -160,11 +177,13 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
                  and job.get("head_sha") == expected.sha, "Job identity mismatch")
         by_name[name] = job
     required = ("github", "stackoverflow", "reddit") + (() if phase == "aggregate" else ("aggregate",))
-    if phase in ("deploy", "history", "reconstruct"):
+    if phase in ("deploy", "history", "reconstruct", "recover", "recover_sources"):
         required += ("publish",)
     for source in required:
         job = by_name.get(JOBS[source], {})
         conclusions = (("skipped",) if community_unavailable else ("success", "failure", "timed_out")) if source == "reddit" else ("success",)
+        if source == "publish" and phase in ("recover", "recover_sources") and state != ("completed", "success"):
+            conclusions = ("failure", "cancelled", "timed_out")
         _require(job.get("status") == "completed" and job.get("conclusion") in conclusions,
                  f"Required job not admitted: {source}")
     reddit_ok = by_name[JOBS["reddit"]]["conclusion"] == "success"
@@ -176,7 +195,7 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
         _require(not any(a["name"] == f"reddit-data-{expected.run_id}-{expected.attempt}"
                          for a in artifacts), "Unavailable Reddit artifact was presented")
     selected = []
-    sources = ("github", "stackoverflow", "reddit") if phase in ("aggregate", "reconstruct") else ("aggregate",)
+    sources = ("github", "stackoverflow", "reddit") if phase in ("aggregate", "reconstruct", "recover_sources") else ("aggregate",)
     remote = False
     for source in sources:
         name = f"{source}-data-{expected.run_id}-{expected.attempt}"
@@ -193,7 +212,7 @@ def admit(transport, expected, phase, *, reddit_status=None, native_ids=None,
                  and binding[k] == v for k, v in identity.items()), "Artifact identity mismatch")
         _require(artifact.get("expired") is False and isinstance(artifact.get("digest"), str)
                  and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"]), "Invalid artifact digest/state")
-        if phase in ("aggregate", "publish", "reconstruct") or source in native_ids:
+        if phase in ("aggregate", "publish", "reconstruct", "recover", "recover_sources") or source in native_ids:
             _require(native_ids.get(source) == artifact["id"], "Native artifact ID mismatch")
         selected.append((source, artifact["id"], artifact["digest"]))
         remote = source == "reddit" or remote

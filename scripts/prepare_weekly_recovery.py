@@ -9,7 +9,7 @@ from datetime import timedelta
 from quality.source_freshness import parse_recovery_utc, recovery_execution_time
 
 from scripts.build_admitted_weekly_bundle import build_admitted_weekly_bundle
-from scripts.check_etl_run_admission import JOBS, _collection, _get, admit
+from scripts.check_etl_run_admission import JOBS, _collection, _get, _run, admit
 from scripts.read_source_job_evidence import read_source_job_evidence
 
 
@@ -23,10 +23,16 @@ def _producer_window(client, expected, source_evidence, window_start_utc, window
     attempt, _ = _get(client.transport, root + f"/attempts/{expected.attempt}")
     identity = {"id": expected.run_id, "run_attempt": expected.attempt, "workflow_id": expected.workflow_id,
                 "head_sha": expected.sha, "head_branch": expected.branch, "path": expected.path}
+    recovering = phase == "recover_sources"
+    _, admitted_state = _run(client.transport, expected, phase)
     for payload in (run, attempt):
         wanted_state = ("in_progress", None) if phase == "aggregate" else ("completed", "success")
-        if (any(type(payload.get(key)) is not type(value) or payload[key] != value for key, value in identity.items())
-                or (payload.get("status"), payload.get("conclusion")) != wanted_state):
+        if recovering:
+            wanted_state = admitted_state
+        wanted_identity = {k: v for k, v in identity.items() if k != "run_attempt"} if recovering and payload is run else identity
+        if (any(type(payload.get(key)) is not type(value) or payload[key] != value for key, value in wanted_identity.items())
+                or (not (recovering and payload is run)
+                    and (payload.get("status"), payload.get("conclusion")) != wanted_state)):
             raise ValueError("Producer run or attempt identity drift")
         for key in ("repository", "head_repository"):
             repo = payload.get(key)
@@ -73,7 +79,7 @@ def prepare_weekly_recovery(client, expected, *, source_ids, source_evidence, ou
                             historical_root=None, historical_archive=None, source_phase="aggregate",
                             generation_time=None):
     """Reject invalid jobs before downloading bytes from the exact source artifacts."""
-    if source_phase not in ("aggregate", "reconstruct"):
+    if source_phase not in ("aggregate", "reconstruct", "recover_sources"):
         raise ValueError("Invalid source admission phase")
     if (not isinstance(source_ids, dict) or set(source_ids) != {"github", "stackoverflow"}
             or any(type(value) is not int or value <= 0 for value in source_ids.values())):

@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install locked dependencies
-        run: python -m pip install -r backend/requirements.lock
+        run: python -m pip install -r backend/requirements.lock detect-secrets==1.5.0
       - name: Validate full backend in an isolated temporary profile
         shell: python
         env:
@@ -72,6 +72,7 @@ jobs:
               env.update(HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(local), APPDATA=str(roaming),
                          TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch), HOMEDRIVE=drive, HOMEPATH=tail,
                          PSMODULEPATH=str(core) + r'\.', PSModuleAnalysisCachePath=str(home / 'module-analysis-cache'),
+                         GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0',
                          PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1', PIP_NO_CACHE_DIR='1')
               collected = run([sys.executable, '-m', 'pytest', 'tests/', '--collect-only', '-q'], env=env, timeout=300)
               nodes = []

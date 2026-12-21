@@ -40,6 +40,19 @@ def check_weekly_pr_head(client, *, repository_id, pr_number, head_sha, base_sha
     verify_core_ui_archive(archive, trusted_archive_sha256=archive_sha256,
                            trusted_inventory=inventory, historical=historical)
     first = pr_snapshot()
+    tree = check_weekly_commit(client, head_sha=head_sha, base_sha=base_sha, producer=producer,
+        archive=archive, archive_sha256=archive_sha256, inventory=inventory, historical=historical)
+    if verify() is not True or pr_snapshot() != first:
+        raise ValueError("Weekly producer or pull request changed during verification")
+    return {"pr_number": pr_number, "head_sha": head_sha, "base_sha": base_sha, "tree": tree}
+
+
+def check_weekly_commit(client, *, head_sha, base_sha, producer, archive, archive_sha256,
+                        inventory, historical=False):
+    """Read back the complete immutable candidate even before its PR exists."""
+    _main(client, base_sha)
+    verify_core_ui_archive(archive, trusted_archive_sha256=archive_sha256,
+                           trusted_inventory=inventory, historical=historical)
     base = _json(client, "GET", "/git/commits/" + base_sha)
     head = _json(client, "GET", "/git/commits/" + head_sha)
     base_tree, head_tree, parents = base.get("tree"), head.get("tree"), head.get("parents")
@@ -56,6 +69,4 @@ def check_weekly_pr_head(client, *, repository_id, pr_number, head_sha, base_sha
     before, after = _entries(client, base_tree["sha"]), _entries(client, head_tree["sha"])
     updates, deletions = _plan_delta(client, before, paths, inventory, historical)
     _verify_delta(client, before, after, updates, deletions, contents)
-    if verify() is not True or pr_snapshot() != first:
-        raise ValueError("Weekly producer or pull request changed during verification")
-    return {"pr_number": pr_number, "head_sha": head_sha, "base_sha": base_sha, "tree": head_tree["sha"]}
+    return head_tree["sha"]

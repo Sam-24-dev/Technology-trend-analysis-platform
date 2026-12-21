@@ -74,13 +74,13 @@ def main():
     runner_temp = _reject_linked_output(os.environ.get("RUNNER_TEMP", "")).resolve(strict=True)
     temporary = Path(tempfile.mkdtemp(prefix="ttap-merged-admission-", dir=runner_temp))
     admitted = reconstruct_completed_recovery(client, expected, artifact_id=producer["artifact_id"],
-                                              output_root=temporary)
+                                              output_root=temporary, recovery=True)
 
     def verify():
         check_weekly_recovery_bundle(client.transport, expected, artifact_id=producer["artifact_id"],
             archive=admitted["archive"], trusted_inventory=admitted["inventory"],
             trusted_summaries=admitted["summaries"], window_start_utc=admitted["window_start_utc"],
-            window_end_utc=admitted["window_end_utc"], phase="deploy",
+            window_end_utc=admitted["window_end_utc"], phase="recover",
             trusted_historical_archive=admitted["historical_archive"])
         return True
 
