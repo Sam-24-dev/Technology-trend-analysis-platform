@@ -31,7 +31,7 @@ def build_admitted_weekly_bundle(transport, expected, *, source_artifacts, sourc
                                   historical_root=None, historical_archive=None, expected_admission=None,
                                   before_promotion=None, source_phase="aggregate", generation_time=None):
     """Build recovery under a caller-owned exclusive output root."""
-    if source_phase not in ("aggregate", "reconstruct"):
+    if source_phase not in ("aggregate", "reconstruct", "recover_sources"):
         raise ValueError("Invalid source admission phase")
     if (historical_root is None) != (historical_archive is None):
         raise ValueError("Historical source and independent evidence must be supplied together")

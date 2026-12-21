@@ -17,7 +17,7 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
         raise ValueError("Invalid expected artifact ID")
     if type(include_attempt_started) is not bool:
         raise TypeError("Invalid attempt-time selection")
-    if phase not in ("publish", "deploy"):
+    if phase not in ("publish", "deploy", "recover"):
         raise ValueError("Invalid identity verification phase")
     start = parse_recovery_utc(window_start_utc)
     end = parse_recovery_utc(window_end_utc)
@@ -34,6 +34,10 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
         identity = {"id": expected.run_id, "run_attempt": expected.attempt,
                     "workflow_id": expected.workflow_id, "head_sha": expected.sha,
                     "head_branch": expected.branch, "path": expected.path}
+        if phase == "recover":
+            identity.pop("run_attempt")
+            if type(run.get("run_attempt")) is not int or run["run_attempt"] < expected.attempt:
+                raise ValueError("Original attempt is unavailable")
         if any(type(run.get(key)) is not type(value) or run[key] != value
                for key, value in identity.items()):
             raise ValueError("Run identity mismatch")
@@ -41,7 +45,7 @@ def check_weekly_bundle_identity(transport, expected, *, artifact_id, archive,
             repo = run.get(key)
             if not isinstance(repo, dict) or type(repo.get("id")) is not int or repo["id"] != expected.repository_id or repo.get("full_name") != expected.repository:
                 raise ValueError("Run repository mismatch")
-        if (run.get("status"), run.get("conclusion")) != before.state:
+        if phase != "recover" and (run.get("status"), run.get("conclusion")) != before.state:
             raise ValueError("Run state changed during verification")
         created = parse_recovery_utc(run.get("created_at"))
         if not start <= created < end:

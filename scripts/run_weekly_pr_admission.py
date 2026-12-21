@@ -47,10 +47,13 @@ def _event():
     return event
 
 
-def _wait_for_completed_producer(client, expected, *, monotonic=time.monotonic, sleep=time.sleep, timeout=600):
+def _wait_for_completed_producer(client, expected, *, monotonic=time.monotonic, sleep=time.sleep, timeout=600,
+                                 allow_publication_failure=False):
     """Wait for the publisher job to finish without accepting an identity change."""
     deadline = monotonic() + timeout
     path = f"/repos/{expected.repository}/actions/runs/{expected.run_id}"
+    if allow_publication_failure:
+        path += f"/attempts/{expected.attempt}"
     while True:
         run, _ = _get(client.transport, path)
         identity = {"id": expected.run_id, "run_attempt": expected.attempt, "workflow_id": expected.workflow_id,
@@ -64,6 +67,9 @@ def _wait_for_completed_producer(client, expected, *, monotonic=time.monotonic, 
                 raise ValueError("Producer repository changed while waiting")
         state = run.get("status"), run.get("conclusion")
         if state == ("completed", "success"):
+            return run
+        if allow_publication_failure and state[0] == "completed" and state[1] in ("failure", "cancelled", "timed_out"):
+            # This is not admission; exact job/attempt validation follows.
             return run
         if state != ("in_progress", None) or monotonic() >= deadline:
             raise ValueError("Producer did not complete successfully within the allowed time")
@@ -98,17 +104,17 @@ def main():
     if workflow_id != producer["workflow_id"]:
         raise ValueError("Producer workflow identity differs")
     expected = Expected(REPOSITORY, repository_id, workflow_id, base["sha"], producer["run_id"], producer["attempt"])
-    run = _wait_for_completed_producer(client, expected)
+    run = _wait_for_completed_producer(client, expected, allow_publication_failure=True)
     runner_temp = _reject_linked_output(os.environ.get("RUNNER_TEMP", "")).resolve(strict=True)
     temporary = Path(tempfile.mkdtemp(prefix="ttap-pr-admission-", dir=runner_temp))
     admitted = reconstruct_completed_recovery(client, expected, artifact_id=producer["artifact_id"],
-                                              output_root=temporary)
+                                              output_root=temporary, recovery=True)
 
     def verify():
         check_weekly_recovery_bundle(client.transport, expected, artifact_id=producer["artifact_id"],
             archive=admitted["archive"], trusted_inventory=admitted["inventory"],
             trusted_summaries=admitted["summaries"], window_start_utc=admitted["window_start_utc"],
-            window_end_utc=admitted["window_end_utc"], phase="deploy",
+            window_end_utc=admitted["window_end_utc"], phase="recover",
             trusted_historical_archive=admitted["historical_archive"])
         return True
 

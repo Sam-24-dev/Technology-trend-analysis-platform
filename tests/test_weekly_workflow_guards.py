@@ -51,6 +51,8 @@ def test_backend_ci_runs_app_token_tests():
 def test_windows_ci_prepares_isolated_complete_backend_validation():
     text = (ROOT / ".github/workflows/weekly_recovery_windows.yml").read_text(encoding="utf-8-sig")
     assert "runs-on: windows-2022" in text and "persist-credentials: false" in text
+    assert "detect-secrets==1.5.0" in text
+    assert "GIT_ALLOW_PROTOCOL='file'" in text and "GIT_TERMINAL_PROMPT='0'" in text
     assert "github.event.pull_request.head.sha" in text and "PSModuleAnalysisCachePath" in text
     assert "PSMODULEPATH" in text and "--collect-only" in text and "--junitxml=" in text
     assert "set(nodes) != set(statuses)" in text and "counts[name] for name in ('failure', 'error', 'skipped')" in text

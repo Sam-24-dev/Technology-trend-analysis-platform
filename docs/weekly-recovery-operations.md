@@ -24,12 +24,32 @@ creates or recovers one weekly branch and pull request. It does not push to
 `main` or enable auto-merge. The commit's run and artifact identifiers are
 lookup pointers only, never provenance by themselves.
 
+Before building a candidate, the publisher reads the weekly branch and PR
+inventory. A candidate from an earlier run/attempt is recovered only after
+reconstructing its authenticated original artifacts and verifying its exact
+commit, parent, tree, current main, original timestamps and current freshness.
+No existing ref is replaced. Unsuccessful original attempts are eligible only
+when GitHub, Stack Overflow and aggregate jobs succeeded, Reddit was skipped,
+and the original publisher alone failed, timed out or was cancelled. Normal
+deployment admission remains strict unless this explicit recovery mode is used.
+
+`Weekly Publication Recovery` checks after producer completion and hourly at
+minute 47. It performs no extraction and is disabled by default until
+`TTAP_RECOVERY_ENABLED` is explicitly set to `true`. Matching existing PRs are
+no work, including closed/merged PRs; they are never reopened. Transport errors
+have three bounded attempts, each reconciling state. An interrupted controller
+can be retried by the next hourly event, within the original eligible window.
+Expired, incomplete, altered, foreign-week or main-diverged candidates stop
+with an error instead of being overwritten. A PR left open from a prior week
+still needs owner resolution; recovery does not merge or supersede it.
+
 The `Weekly recovery admission` check is published for the exact PR head. A
 repository rule must make that check required for weekly data branches; a
 missing, cancelled or failed check must block merge. Configure the rule so it
 does not prevent unrelated pull requests from satisfying their own checks.
-The check waits up to ten minutes for the producer run to complete; a longer or
-failed run fails closed and requires an explicitly authorized recovery action.
+The check waits up to ten minutes for the exact producer attempt to complete;
+an unsuccessful attempt is accepted only through the explicit failed-publisher
+recovery contract above. All other failures remain closed.
 GitHub checks are attached to a commit SHA, not uniquely to a pull request.
 Do not satisfy the weekly required check with a generic success from another
 branch: two PRs can share a SHA. The exact repository rule and its effect on

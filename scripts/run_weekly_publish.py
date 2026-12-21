@@ -88,10 +88,6 @@ def main():
         raise ValueError("Unexpected recovery repository or branch")
     repository_id = _positive_env("GITHUB_REPOSITORY_ID")
     run_id, attempt = _positive_env("GITHUB_RUN_ID"), _positive_env("GITHUB_RUN_ATTEMPT")
-    aggregate_id = _positive_env("TTAP_AGGREGATE_ARTIFACT_ID")
-    source_ids = {"github": _positive_env("TTAP_GITHUB_SOURCE_ARTIFACT_ID"),
-                  "stackoverflow": _positive_env("TTAP_STACKOVERFLOW_SOURCE_ARTIFACT_ID")}
-    evidence = {name: _source_evidence(name) for name in source_ids}
     reader = GitHubWeeklyClient(repository=REPOSITORY, repository_id=repository_id,
                                 token=os.environ.get("GITHUB_TOKEN", ""))
     publisher = GitHubWeeklyClient(repository=REPOSITORY, repository_id=repository_id,
@@ -101,6 +97,17 @@ def main():
     run, _ = _get(reader.transport, f"/repos/{REPOSITORY}/actions/runs/{run_id}")
     created = run.get("created_at")
     monday = weekly_branch(created).removeprefix(BRANCH_PREFIX)
+    from scripts.recover_weekly_publication import recover_weekly_publication
+    runner_temp = _reject_linked_output(os.environ.get("RUNNER_TEMP", "")).resolve(strict=True)
+    recovered = recover_weekly_publication(reader, publisher, repository=REPOSITORY,
+        repository_id=repository_id, workflow_id=expected.workflow_id, base_sha=expected.sha,
+        branch=BRANCH_PREFIX + monday, output_root=runner_temp, current=(run_id, attempt))
+    if recovered is not None:
+        return recovered
+    aggregate_id = _positive_env("TTAP_AGGREGATE_ARTIFACT_ID")
+    source_ids = {"github": _positive_env("TTAP_GITHUB_SOURCE_ARTIFACT_ID"),
+                  "stackoverflow": _positive_env("TTAP_STACKOVERFLOW_SOURCE_ARTIFACT_ID")}
+    evidence = {name: _source_evidence(name) for name in source_ids}
     start = parse_recovery_utc(monday + "T08:17:00Z")
     end = start + timedelta(days=7)
     admission = admit(reader.transport, expected, "publish", reddit_status="unavailable",
