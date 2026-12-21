@@ -100,3 +100,13 @@ after deployment. Do not treat a failed verification as a successful recovery.
   failed stage. If Pages was already published incorrectly, a rollback requires
   a separately reviewed, authorized deployment of known-good data; this
   workflow does not automatically roll back production.
+
+## Trusted code before admission
+
+Both privileged workflows resolve a pre-merge code SHA before any checkout or
+installation, using authenticated live repository, PR and main identities.
+Opened/reopened/synchronize events require the current base; closed merged
+events require the exact current squash and select its verified original parent.
+Neither `github.sha` nor `github.workflow_sha` substitutes for that parent.
+Only after admission may deployment check out the exact admitted merge. Stale,
+foreign, changed or non-squash identities fail closed without checkout.

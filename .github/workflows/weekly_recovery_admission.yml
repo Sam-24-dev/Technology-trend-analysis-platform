@@ -22,10 +22,70 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Resolve trusted pre-merge code
+        id: context
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT_PHASE: open
+        shell: python
+        run: |
+          import http.client, json, os, re
+          from pathlib import Path
+
+          def require(ok):
+              if not ok:
+                  raise ValueError("Untrusted weekly event or live repository identity")
+
+          def get(path):
+              connection = http.client.HTTPSConnection("api.github.com", timeout=30)
+              connection.request("GET", "/repos/" + repository + path,
+                                 headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"], "User-Agent": "weekly-admission"})
+              response = connection.getresponse()
+              raw = response.read(1048577)
+              connection.close()
+              require(response.status == 200 and len(raw) <= 1048576)
+              return json.loads(raw)
+
+          repository = "Sam-24-dev/Technology-trend-analysis-platform"
+          require(os.environ["GITHUB_REPOSITORY"] == repository and os.environ["GITHUB_EVENT_NAME"] == "pull_request_target")
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          number = event["number"]
+          require(type(number) is int and number > 0)
+          metadata = get("")
+          require(metadata["full_name"] == repository and metadata["default_branch"] == "main"
+                  and type(metadata["id"]) is int and str(metadata["id"]) == os.environ["GITHUB_REPOSITORY_ID"])
+          merged = os.environ["EVENT_PHASE"] == "merged"
+          require(event["action"] in (("closed",) if merged else ("opened", "reopened", "synchronize")))
+          pr, live = event["pull_request"], get("/pulls/" + str(number))
+          main = get("/git/ref/heads/main")["object"]["sha"]
+          require(live["number"] == number and live["state"] == ("closed" if merged else "open"))
+          for candidate in (pr, live):
+              require(candidate["merged"] is merged and candidate["base"]["ref"] == "main")
+              for side in ("head", "base"):
+                  ref = candidate[side]
+                  require(type(ref["repo"]["id"]) is int and ref["repo"]["id"] == metadata["id"]
+                          and ref["repo"]["full_name"] == repository and re.fullmatch(r"[0-9a-f]{40}", ref["sha"]))
+              require(re.fullmatch(r"data/weekly-recovery-[0-9]{4}-[0-9]{2}-[0-9]{2}", candidate["head"]["ref"]))
+          require(pr["head"]["sha"] == live["head"]["sha"] and pr["head"]["ref"] == live["head"]["ref"])
+          if merged:
+              require(pr["merge_commit_sha"] == live["merge_commit_sha"] == main
+                      and type(live["merged_by"]["id"]) is int and live["merged_by"]["id"] == metadata["owner"]["id"])
+              commit = get("/git/commits/" + main)
+              require(commit["sha"] == main and len(commit["parents"]) == 1)
+              trusted = commit["parents"][0]["sha"]
+              head = get("/git/commits/" + pr["head"]["sha"])
+              require(head["sha"] == pr["head"]["sha"] and len(head["parents"]) == 1 and head["parents"][0]["sha"] == trusted)
+          else:
+              require(pr["base"]["sha"] == live["base"]["sha"] == main)
+              trusted = main
+          require(pr["base"]["sha"] in (trusted, main) and live["base"]["sha"] in (trusted, main))
+          require(re.fullmatch(r"[0-9a-f]{40}", trusted) and trusted != pr["head"]["sha"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("trusted_sha=" + trusted + "\n")
       - name: Check out trusted base
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.context.outputs.trusted_sha }}
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6

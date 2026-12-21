@@ -21,7 +21,8 @@ def test_deploy_requires_merged_weekly_pr_and_admits_before_checkout_and_deploy(
 def test_admission_executes_base_code_and_publishes_head_bound_check():
     text = (ROOT / ".github/workflows/weekly_recovery_admission.yml").read_text(encoding="utf-8-sig")
     assert "pull_request_target:" in text and "checks: write" in text
-    assert "ref: ${{ github.event.pull_request.base.sha }}" in text
+    assert text.index("Resolve trusted pre-merge code") < text.index("uses: actions/checkout@")
+    assert "ref: ${{ steps.context.outputs.trusted_sha }}" in text
     assert "persist-credentials: false" in text
     assert "run: python -m scripts.run_weekly_pr_admission" in text
     assert "github.event.pull_request.head.sha }}" not in text
