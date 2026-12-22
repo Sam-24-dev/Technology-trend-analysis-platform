@@ -71,6 +71,50 @@ def test_historical_evidence_is_independent_and_preserves_original_date(source_s
     assert manifest["trend_score_status"] == "blocked_recovery"
 
 
+@pytest.mark.parametrize("historical", [False, True])
+@pytest.mark.parametrize("consumer", ["home", "runner", "restore"])
+def test_legacy_home_fixture_is_independent_of_recovery_assets(
+        source_snapshot, api, tmp_path, monkeypatch, historical, consumer):
+    from config.run_manifest_public_contract import validate_public_run_manifest
+    from tests import test_export_history_json as legacy
+    from tests import test_local_reddit_runner as local
+    from tests import test_restore_reddit_baseline as restore
+
+    context, artifacts, evidence = source_snapshot
+    history, proof = None, None
+    if historical:
+        history = tmp_path / "historical"
+        history.mkdir()
+        proof, _ = make_historical_fixture(history)
+    output = tmp_path / "bundle"
+    build_admitted_weekly_bundle(api["transport"], EXPECTED, source_artifacts=artifacts,
+        source_evidence=evidence, destination=output, output_root=tmp_path, clock=context["clock"],
+        historical_root=history, historical_archive=proof)
+    manifest = json.loads((output / "frontend/assets/data/run_manifest.json").read_bytes())
+    assert validate_public_run_manifest(manifest) == (True, [])
+    assert manifest["community_status"] == ("historical" if historical else "unavailable")
+    assert manifest["available_sources"] == ["github", "stackoverflow"]
+    assert manifest["trend_score_status"] == "blocked_recovery"
+    if historical:
+        assert {s["updated_at_utc"] for s in manifest["historical_datasets"]} == {"2026-11-16T03:00:00Z"}
+    else:
+        assert manifest["historical_datasets"] == []
+        assert not any("reddit" in p.name or "trend_score" in p.name for p in output.rglob("*"))
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.rglob("*") if p.is_file()}
+    monkeypatch.setattr(legacy, "__file__", str(output / "tests/test_export_history_json.py"))
+    monkeypatch.setattr(local, "PROJECT_ROOT", output)
+    monkeypatch.setattr(restore, "__file__", str(output / "tests/test_restore_reddit_baseline.py"))
+    fixture = tmp_path / "legacy"
+    fixture.mkdir()
+    if consumer == "home":
+        legacy.test_rebuild_home_highlights_from_bridges_only_writes_home(fixture)
+    elif consumer == "runner":
+        local.test_source_runner_leaves_home_rebuild_to_remote_final_bridges(fixture)
+    else:
+        restore.test_restore_reddit_bridges_rebuilds_home_in_frontend_and_remote_assets(fixture, monkeypatch)
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.rglob("*") if p.is_file()} == before
+
+
 def test_corrupt_historical_is_not_silently_unavailable(source_snapshot, api, tmp_path):
     context, artifacts, evidence = source_snapshot
     historical = tmp_path / "historical"

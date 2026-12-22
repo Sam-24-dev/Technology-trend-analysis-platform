@@ -10,6 +10,7 @@ import pytest
 from backend import export_history_json
 from backend.generate_run_manifest import generate_manifest_from_final_bridges
 from scripts.check_source_freshness import REQUIRED_SOURCE_DATASETS, check_source_freshness
+from tests.bridge_fixtures import legacy_bridge_assets
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -65,7 +66,7 @@ def _write_fresh_manifest(project_root, *, generated_at, reddit_timestamp):
 
 
 def test_source_runner_leaves_home_rebuild_to_remote_final_bridges(tmp_path):
-    source_root = PROJECT_ROOT / "frontend" / "assets" / "data"
+    source_root = legacy_bridge_assets(tmp_path / "legacy-source")
     assets_root = tmp_path / "frontend" / "assets" / "data"
     assets_root.mkdir(parents=True)
     for name in BRIDGE_NAMES:

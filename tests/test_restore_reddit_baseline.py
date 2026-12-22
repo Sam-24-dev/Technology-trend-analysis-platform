@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 
 from export_history_json import rebuild_home_highlights_from_bridges
+from tests.bridge_fixtures import legacy_bridge_assets
 from scripts.restore_reddit_baseline import (
     restore_reddit_bridges,
     restore_reddit_source_baseline,
@@ -232,7 +233,7 @@ def test_restore_reddit_bridges_rebuilds_home_in_frontend_and_remote_assets(
     repo_baseline = tmp_path / "repo_baseline"
     _create_candidate(repo_baseline, "2026-03-24")
 
-    fixture_root = Path(__file__).resolve().parent.parent / "frontend" / "assets" / "data"
+    fixture_root = legacy_bridge_assets(tmp_path / "legacy-source")
     frontend_root = project_root / "frontend" / "assets" / "data"
     remote_root = project_root / "datos" / "metadata" / "remote_assets"
     bridge_names = (
