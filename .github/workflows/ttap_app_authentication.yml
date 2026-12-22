@@ -92,9 +92,20 @@ jobs:
             assert.equal(repositories.repositories[0].full_name, process.env.GITHUB_REPOSITORY);
             assert.equal(String(repositories.repositories[0].id), process.env.GITHUB_REPOSITORY_ID);
             completed = true;
-          })().catch(() => {
+          })().catch(async () => {
             console.error('Authentication probe failed at phase: ' + phase);
             process.exitCode = 1;
+            // Preserve the producer failure while independently checking a token already issued by GitHub.
+            if (token && phase === 'installation_token_contract') {
+              try {
+                const scope = await request('/installation/repositories?per_page=100', token);
+                assert.equal(scope.total_count, 1);
+                assert.equal(scope.repositories.length, 1);
+                assert.equal(scope.repositories[0].full_name, process.env.GITHUB_REPOSITORY);
+                assert.equal(String(scope.repositories[0].id), process.env.GITHUB_REPOSITORY_ID);
+                console.log('Independent installation repository scope: PASS');
+              } catch (_) { console.error('Independent installation repository scope: FAIL'); }
+            }
           }).finally(async () => {
             if (token) {
               try { await request('/installation/token', token, 'DELETE'); }
