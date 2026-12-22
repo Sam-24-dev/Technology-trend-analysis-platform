@@ -61,3 +61,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TTAP_PUBLISH_TOKEN: ${{ steps.app.outputs.token }}
         run: python -m scripts.run_weekly_publication_recovery
+      - name: Revoke publisher token after use
+        if: ${{ always() && steps.app.outputs.token != '' }}
+        env:
+          TTAP_PUBLISH_TOKEN: ${{ steps.app.outputs.token }}
+        run: node scripts/weekly_app_token.cjs --revoke
