@@ -165,3 +165,8 @@ jobs:
           TTAP_GITHUB_RECOVERY_EVIDENCE: ${{ needs.job_github.outputs.evidence }}
           TTAP_STACKOVERFLOW_RECOVERY_EVIDENCE: ${{ needs.job_stackoverflow.outputs.evidence }}
         run: python -m scripts.run_weekly_publish
+      - name: Revoke publisher token after use
+        if: ${{ always() && steps.app.outputs.token != '' }}
+        env:
+          TTAP_PUBLISH_TOKEN: ${{ steps.app.outputs.token }}
+        run: node scripts/weekly_app_token.cjs --revoke
