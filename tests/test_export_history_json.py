@@ -1,8 +1,8 @@
 import json
 import shutil
-from pathlib import Path
 
 import export_history_json
+from tests.bridge_fixtures import legacy_bridge_assets
 
 
 def test_export_bridge_assets_generates_history_and_trend_json(tmp_path):
@@ -1054,7 +1054,7 @@ def test_build_home_highlights_payload_selects_three_unique_highlights():
 
 
 def test_rebuild_home_highlights_from_bridges_only_writes_home(tmp_path):
-    source_root = Path(__file__).resolve().parent.parent / "frontend" / "assets" / "data"
+    source_root = legacy_bridge_assets(tmp_path / "legacy-source")
     assets_root = tmp_path / "assets"
     assets_root.mkdir()
     bridge_names = (
