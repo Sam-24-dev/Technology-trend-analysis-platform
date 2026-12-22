@@ -1,0 +1,108 @@
+name: TTAP App Authentication Probe
+
+on:
+  push:
+    branches: [ci/ttap-app-authentication]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ttap-app-authentication
+  cancel-in-progress: false
+
+jobs:
+  authenticate:
+    if: github.repository == 'Sam-24-dev/Technology-trend-analysis-platform' && github.actor == 'Sam-24-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Verify trusted code before accessing the secret
+        shell: python
+        run: |
+          import subprocess
+          expected = "https://api.github.com/repos/Sam-24-dev/Technology-trend-analysis-platform/git/commits/22cccd84cb270e952970b2a39afe405377511318"
+          actual = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if actual != expected.rsplit("/", 1)[1]:
+              raise SystemExit("Trusted main identity changed; authentication not attempted")
+      - name: Read-only installation authentication
+        env:
+          TTAP_APP_ID: ${{ vars.TTAP_APP_ID }}
+          TTAP_APP_INSTALLATION_ID: ${{ vars.TTAP_APP_INSTALLATION_ID }}
+          TTAP_APP_PRIVATE_KEY: ${{ secrets.TTAP_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          node <<'JS'
+          const { mint } = require('./scripts/weekly_app_token.cjs');
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          let token, phase = 'configuration', completed = false;
+          const permissions = { contents: 'write', metadata: 'read', pull_requests: 'write' };
+          async function request(path, credential, method = 'GET', body) {
+            const response = await fetch('https://api.github.com' + path, {
+              method, redirect: 'error', signal: AbortSignal.timeout(30000),
+              headers: { Authorization: 'Bearer ' + credential, Accept: 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' }, body,
+            });
+            assert.equal(response.status, method === 'DELETE' ? 204 : 200);
+            return method === 'DELETE' ? null : response.json();
+          }
+          (async () => {
+            assert.equal(process.env.TTAP_APP_ID, '6338806');
+            assert.equal(process.env.TTAP_APP_INSTALLATION_ID, '195925429');
+            phase = 'private_key_and_app_identity';
+            await mint({ appId: process.env.TTAP_APP_ID, installationId: process.env.TTAP_APP_INSTALLATION_ID,
+              repositoryId: process.env.GITHUB_REPOSITORY_ID, privateKey: process.env.TTAP_APP_PRIVATE_KEY,
+              now: Math.floor(Date.now() / 1000), fetcher: async (url, options) => {
+                const jwt = options.headers.Authorization.slice(7);
+                const app = await request('/app', jwt);
+                assert.equal(app.id, 6338806);
+                assert.equal(app.slug, 'ttap-weekly-publisher');
+                assert.equal(app.owner.login, 'Sam-24-dev');
+                assert.deepEqual(app.permissions, permissions);
+                assert.deepEqual(app.events, []);
+                phase = 'installation_identity';
+                const installation = await request('/app/installations/195925429', jwt);
+                assert.equal(installation.id, 195925429);
+                assert.equal(installation.app_id, 6338806);
+                assert.equal(installation.account.login, 'Sam-24-dev');
+                assert.equal(installation.repository_selection, 'selected');
+                assert.equal(installation.suspended_at, null);
+                assert.deepEqual(installation.permissions, permissions);
+                phase = 'installation_token';
+                // Do not narrow repository access: the probe must detect extra installed repositories.
+                const response = await fetch(url, { ...options,
+                  body: JSON.stringify({ permissions: { contents: 'write', pull_requests: 'write' } }) });
+                const body = await response.json();
+                token = body.token;
+                phase = 'installation_token_contract';
+                console.log('Installation token HTTP status: ' + response.status);
+                console.log('Producer token format accepted: ' +
+                  (typeof token === 'string' && /^[A-Za-z0-9_]{20,255}$/.test(token)));
+                return { status: response.status, json: async () => body };
+              } });
+            phase = 'repository_scope';
+            const repositories = await request('/installation/repositories?per_page=100', token);
+            assert.equal(repositories.total_count, 1);
+            assert.equal(repositories.repositories.length, 1);
+            assert.equal(repositories.repositories[0].full_name, process.env.GITHUB_REPOSITORY);
+            assert.equal(String(repositories.repositories[0].id), process.env.GITHUB_REPOSITORY_ID);
+            completed = true;
+          })().catch(() => {
+            console.error('Authentication probe failed at phase: ' + phase);
+            process.exitCode = 1;
+          }).finally(async () => {
+            if (token) {
+              try { await request('/installation/token', token, 'DELETE'); }
+              catch (_) { completed = false; process.exitCode = 1; console.error('Token revocation failed'); }
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              `## TTAP App authentication\n- Result: ${completed ? 'PASS' : 'FAIL'}\n` +
+              '- Expected App: 6338806; installation: 195925429\n' +
+              '- No repository content writes, credentials in outputs, artifacts or caches.\n');
+          });
+          JS
