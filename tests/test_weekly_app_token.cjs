@@ -5,7 +5,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { mint, emit, isToken, maskToken, mintAndEmit } = require('../scripts/weekly_app_token.cjs');
+const { inspect } = require('node:util');
+const { mint, emit, isToken, maskToken, mintAndEmit, revoke } = require('../scripts/weekly_app_token.cjs');
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048,
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
@@ -25,6 +26,7 @@ function transport(create, calls = [], scope = { total_count: 1,
       assert.equal(url, 'https://api.github.com/installation/' +
         (options.method === 'GET' ? 'repositories?per_page=100' : 'token'));
       assert.equal(options.headers.Authorization, `Bearer ${token}`);
+      assert.equal(options.redirect, 'error');
       return options.method === 'DELETE' ? { status: 204 } : { status: 200, json: async () => scope };
     }
     assert.equal(options.method, 'POST');
@@ -70,7 +72,8 @@ test('rejects wrong identity, repository, permissions or expired token', async (
   }
 });
 
-for (const token of [TOKEN, 'ghs_42_synthetic.header.signature', 'ghs_' + 'x'.repeat(5000), 'opaque%credential']) {
+const FORMATS = [TOKEN, 'ghs_42_synthetic.header.signature', 'ghs_' + 'x'.repeat(5000), 'opaque%credential'];
+for (const token of FORMATS) {
   test('opaque tokens mask and emit without format or fixed-length dependence: ' + token.length, async () => {
     const calls = [];
     const fetcher = transport(async () => {
@@ -119,24 +122,27 @@ for (const defect of ['absent_repositories', 'null_repositories', 'extra_scope',
       assert.equal(await mint({ ...args, fetcher }), TOKEN);
       assert.deepEqual(calls, ['POST', 'GET']);
     } else {
-      await assert.rejects(mint({ ...args, fetcher }), /Invalid App token response/);
+      await assert.rejects(mint({ ...args, fetcher }), { message: 'Invalid App token response' });
       assert.equal(calls.at(-1), 'DELETE');
     }
   });
 }
 
 test('emission failure revokes, successful emission does not revoke before use', async () => {
-  const calls = [], log = [];
-  const fetcher = transport(async () => response(), calls);
-  await assert.rejects(mintAndEmit({ ...args, fetcher }, 'missing', 'missing', x => log.push(x)),
-    /App token emission failed/);
-  assert.deepEqual(calls, ['POST', 'GET', 'DELETE']);
-  assert.ok(log.every(line => line.startsWith('::add-mask::')));
-  calls.length = 0;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'weekly-app-emission-'));
-  const output = path.join(root, 'output'); fs.writeFileSync(output, '');
-  await mintAndEmit({ ...args, fetcher }, output, root, () => {});
-  assert.deepEqual(calls, ['POST', 'GET']);
+  for (const token of FORMATS) {
+    const events = [], mask = '::add-mask::' + token.replace(/%/g, '%25'), log = line => events.push(line);
+    const fetcher = transport(async () => ({ status: 201,
+      json: async () => ({ ...await response().json(), token }) }), events, undefined, token);
+    await assert.rejects(mintAndEmit({ ...args, fetcher }, 'missing', 'missing', log),
+      { message: 'App token emission failed' });
+    assert.deepEqual(events, ['POST', mask, 'GET', 'DELETE']); // Masked before the token's first use.
+    events.length = 0;
+    const output = path.join(root, 'output'); fs.writeFileSync(output, '');
+    await mintAndEmit({ ...args, fetcher }, output, root, log);
+    assert.deepEqual(events, ['POST', mask, 'GET', mask]);
+    assert.equal(fs.readFileSync(output, 'utf8'), 'token=' + token + '\n');
+  }
 });
 
 test('failed cleanup reports no credential or transport exception', async () => {
@@ -160,8 +166,52 @@ test('partial output write failure revokes and errors do not disclose the token'
       output, root, line => messages.push(line)), { message: 'App token emission failed' });
   } finally { fs.writeFileSync = write; }
   assert.deepEqual(calls, ['POST', 'GET', 'DELETE']);
-  assert.ok(messages.every(line => line.startsWith('::add-mask::')));
+  assert.deepEqual(messages, ['::add-mask::' + TOKEN, '::add-mask::' + TOKEN]);
   assert.equal(fs.readFileSync(output, 'utf8'), '');
+});
+
+test('scope failures revoke without putting the credential in the public error', async () => {
+  const token = 'synthetic_leak_marker_value';
+  const reply = (status, json) => async () => ({ status, json });
+  const cases = {
+    transport: async () => { throw new Error(token); },
+    json: reply(200, async () => { throw new Error(token); }),
+    refused: reply(403, async () => ({ message: token })),
+    repository: reply(200, async () => ({ total_count: 1, repositories: [{ id: 11, full_name: token }] })),
+  };
+  for (const [name, scope] of Object.entries(cases)) {
+    const events = [];
+    const normal = transport(async () => ({ status: 201,
+      json: async () => ({ ...await response().json(), token }) }), events, undefined, token);
+    const fetcher = async (url, options) => options.method === 'GET' ? scope() : normal(url, options);
+    await assert.rejects(mint({ ...args, fetcher }), error => {
+      assert.equal(error.message, 'Invalid App token response', name);
+      assert.ok(!inspect(error).includes(token), name);
+      return true;
+    });
+    assert.deepEqual(events, ['POST', 'DELETE'], name);
+  }
+});
+
+test('revocation succeeds only on 204 and never follows redirects', async () => {
+  for (const status of [204, 200, 202, 302, 401, 403, 404, 500]) {
+    const redirects = [];
+    const attempt = revoke(TOKEN, async (_url, options) => { redirects.push(options.redirect); return { status }; });
+    if (status === 204) await attempt;
+    else await assert.rejects(attempt, { message: 'App token revocation failed' });
+    assert.deepEqual(redirects, ['error']);
+  }
+});
+
+test('a refused DELETE is reported after validation or emission failure', async () => {
+  const refusing = scope => {
+    const normal = transport(async () => response(), [], scope);
+    return async (url, options) => options.method === 'DELETE' ? { status: 403 } : normal(url, options);
+  };
+  await assert.rejects(mint({ ...args, fetcher: refusing({ total_count: 2 }) }),
+    { message: 'Invalid App token response; token revocation failed' });
+  await assert.rejects(mintAndEmit({ ...args, fetcher: refusing() }, 'missing', 'missing', () => {}),
+    { message: 'App token emission and revocation failed' });
 });
 
 // Inspect explicit job/step boundaries and exact consumers, not an earlier aggregate/discover command.
@@ -229,5 +279,17 @@ test('CLI distinguishes cleanup failure without exposing token or exception', ()
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr.trim(), cleanup ? 'GitHub App token cleanup failed' : 'GitHub App authentication failed');
+  }
+});
+
+test('CLI cleanup exits non-zero unless GitHub answers 204', () => {
+  const { spawnSync } = require('node:child_process');
+  for (const [status, code, stderr] of [[204, 0, ''], [403, 1, 'GitHub App token cleanup failed']]) {
+    const result = spawnSync(process.execPath, ['--import',
+      `data:text/javascript,globalThis.fetch=async()=>({status:${status}})`,
+      path.join(__dirname, '../scripts/weekly_app_token.cjs'), '--revoke'], { encoding: 'utf8', env: {
+      GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'Sam-24-dev/Technology-trend-analysis-platform',
+      TTAP_PUBLISH_TOKEN: TOKEN } });
+    assert.deepEqual([result.status, result.stdout, result.stderr.trim()], [code, '', stderr]);
   }
 });
