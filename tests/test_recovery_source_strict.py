@@ -12,6 +12,10 @@ from exceptions import ETLExtractionError
 from github_etl import GitHubETL
 
 
+def no_network(*args, **kwargs):
+    pytest.fail("unexpected network call")
+
+
 def response(status, payload=None, headers=None):
     result = MagicMock(status_code=status)
     result.json.return_value = payload
@@ -23,6 +27,8 @@ def response(status, payload=None, headers=None):
 def extractor(monkeypatch):
     monkeypatch.setattr(github_etl, "HTTP_MAX_RETRIES", 1)
     monkeypatch.setattr(github_etl.time, "sleep", lambda _delay: None)
+    monkeypatch.setattr(github_etl.requests, "get", no_network)
+    monkeypatch.setattr(github_etl.requests, "post", no_network)
     return GitHubETL(strict_recovery=True)
 
 
@@ -47,6 +53,7 @@ def test_request_failure_does_not_become_zero_or_partial(extractor, monkeypatch,
     def fail(*args, **kwargs):
         raise requests.exceptions.ConnectionError("synthetic failure")
     monkeypatch.setattr(github_etl.requests, "get", fail)
+    monkeypatch.setattr(github_etl.requests, "post", fail)
     args = ("framework", "owner/repo") if method == "_collect_framework_metrics" else ("owner/repo",)
     with pytest.raises(ETLExtractionError):
         getattr(extractor, method)(*args)
@@ -125,16 +132,22 @@ def test_search_rejects_contradictory_page(extractor, monkeypatch, items, total)
 
 def test_duplicate_commit_across_pages_is_not_counted(extractor, monkeypatch):
     commit = {"sha": "a" * 40, "commit": {"author": {"date": "2026-01-01T00:00:00Z"}}}
-    pages = iter([response(200, [commit]), response(200, [commit])])
+    following = ("https://api.github.com/repos/owner/repo/commits"
+                 f"?since={github_etl.FECHA_INICIO_ISO}&per_page=100&sha={'a' * 40}&page=2")
+    link = {"Link": f'<{following}>; rel="next"'}
+    page = [commit] + [{**commit, "sha": f"{n:040x}"} for n in range(99)]
+    previous = {"Link": f'<{following[:-1]}1>; rel="prev"'}
+    pages = iter([response(200, [commit]), response(200, page, link), response(200, [commit], previous)])
     monkeypatch.setattr(github_etl.requests, "get", lambda *a, **kw: next(pages))
     with pytest.raises(ETLExtractionError, match="duplicated"):
         extractor._collect_framework_metrics("synthetic", "owner/repo")
 
 
-@pytest.mark.parametrize("items", [[], [{}]])
-def test_short_releases_page_cannot_claim_another_page(extractor, monkeypatch, items):
-    headers = {"Link": '<https://api.github.com/repos/owner/repo/releases?page=2>; rel="next"'}
-    monkeypatch.setattr(github_etl.requests, "get", lambda *a, **kw: response(200, items, headers))
+@pytest.mark.parametrize("nodes", [[], [{"id": "R1", "publishedAt": None}]])
+def test_short_releases_page_cannot_claim_another_page(extractor, monkeypatch, nodes):
+    connection = {"totalCount": 5, "nodes": nodes, "pageInfo": {"hasNextPage": True, "endCursor": None}}
+    payload = {"data": {"repository": {"releases": connection}}}
+    monkeypatch.setattr(github_etl.requests, "post", lambda *a, **kw: response(200, payload))
     with pytest.raises(ETLExtractionError, match="pagination is incomplete"):
         extractor._count_releases_since("owner/repo")
 
@@ -147,10 +160,20 @@ def test_empty_commits_page_cannot_claim_another_page(extractor, monkeypatch):
 
 
 def test_commits_limit_rejects_a_remaining_next_page(extractor, monkeypatch):
-    def next_page(*args, **kwargs):
-        page = kwargs["params"]["page"]
-        commit = {"sha": f"{page:040x}", "commit": {"author": {"date": "2026-01-01T00:00:00Z"}}}
-        return response(200, [commit], {"Link": '<https://api.github.com/next>; rel="next"'})
+    monkeypatch.setattr(github_etl, "MAX_COLLECTION_PAGES", 3)
+    pages = []
+
+    def next_page(url, **kwargs):
+        pages.append(url)
+        size = (kwargs["params"] or {}).get("per_page", 100)
+        query = f"since={github_etl.FECHA_INICIO_ISO}&per_page={size}&page={len(pages) + 1}"
+        if size == 100:
+            query += f"&sha={0:040x}"
+        commits = [{"sha": f"{len(pages) * 100 + i:040x}" if len(pages) > 1 else f"{0:040x}",
+                    "commit": {"author": {"date": "2026-01-01T00:00:00Z"}}} for i in range(size)]
+        link = f'<https://api.github.com/repos/owner/repo/commits?{query}>; rel="next"'
+        return response(200, commits, {"Link": link})
+
     monkeypatch.setattr(github_etl.requests, "get", next_page)
     with pytest.raises(ETLExtractionError, match="pagination limit reached"):
         extractor._collect_framework_metrics("synthetic", "owner/repo")
