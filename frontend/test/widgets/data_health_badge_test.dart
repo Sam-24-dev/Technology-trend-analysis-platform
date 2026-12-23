@@ -8,6 +8,8 @@ import 'package:frontend/models/run_manifest_models.dart';
 import 'package:frontend/providers/app_providers.dart';
 import 'package:frontend/widgets/data_health_badge.dart';
 
+import '../support/community_fixture.dart';
+
 void main() {
   testWidgets('DataHealthBadge renderiza estado pass y semantics', (
     WidgetTester tester,
@@ -103,6 +105,9 @@ void main() {
               ),
             ),
           ),
+          runManifestProvider.overrideWith(
+            (ref) async => DataLoadState.error('metadata unavailable'),
+          ),
         ],
         child: const MaterialApp(
           home: Scaffold(body: DataHealthBadge(compact: true)),
@@ -114,4 +119,36 @@ void main() {
     expect(find.byKey(const Key('data-health-badge')), findsOneWidget);
     expect(find.textContaining('unknown'), findsOneWidget);
   });
+
+  for (final state in ['historical', 'unavailable']) {
+    testWidgets('DataHealthBadge marca parcial un recovery con Reddit $state', (
+      WidgetTester tester,
+    ) async {
+      final manifest = RunManifestPublic.fromMap(recoveryFixture(state));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            runManifestProvider.overrideWith(
+              (ref) async => DataLoadState.data(manifest),
+            ),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: Center(child: DataHealthBadge())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('parcial | 2/3'), findsOneWidget);
+      expect(find.textContaining('pass |'), findsNothing);
+      expect(
+        tester.widget<Tooltip>(find.byType(Tooltip)).message,
+        contains(
+          state == 'historical'
+              ? 'Reddit (histórico): 26/10/2026 UTC'
+              : 'Reddit: no disponible',
+        ),
+      );
+    });
+  }
 }

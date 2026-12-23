@@ -13,6 +13,7 @@ import requests
 import pandas as pd
 import time
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from config.settings import (
     GITHUB_API_BASE, GITHUB_HEADERS, MAX_REPOS, PER_PAGE,
@@ -25,6 +26,23 @@ from config.settings import (
 )
 from exceptions import ETLExtractionError, ETLValidationError
 from base_etl import BaseETL, strict_recovery_requested
+
+# A collection needing more pages than the workflow token's hourly quota (1,000)
+# cannot be read in one run, so this only stops a chain that never ends.
+MAX_COLLECTION_PAGES = 1000
+MAX_RATE_LIMIT_WAIT_SECONDS = 300
+# The REST release list stops at 1,000 results; GraphQL cursors reach all of them.
+RELEASES_QUERY = """
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    releases(first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes { id publishedAt }
+    }
+  }
+}
+"""
 
 
 class GitHubETL(BaseETL):
@@ -609,6 +627,134 @@ class GitHubETL(BaseETL):
             raise ETLExtractionError("GitHub search count failed")
         return 0
 
+    @staticmethod
+    def _retry_delay(response, attempt):
+        """Seconds to wait before retrying, or None when retrying cannot help."""
+        status, headers = response.status_code, response.headers
+        retry_after = headers.get("Retry-After")
+        exhausted = headers.get("X-RateLimit-Remaining") == "0"
+        limited = retry_after or exhausted or status == 429 or "rate limit" in str(response.text).lower()
+        # A 200 only gets here with GraphQL errors, which include transient server failures.
+        if status >= 500 or (status == 200 and not limited):
+            return HTTP_RETRY_BACKOFF_SECONDS * (attempt + 1)
+        if status not in (200, 403, 429) or not limited:
+            return None
+        if retry_after and str(retry_after).isdigit():
+            delay = int(retry_after)
+        elif exhausted:
+            delay = int(headers.get("X-RateLimit-Reset", 0)) - int(time.time()) + 5
+        else:
+            delay = 60 * 2 ** attempt
+        return max(delay, 1) if delay <= MAX_RATE_LIMIT_WAIT_SECONDS else None
+
+    def _request_with_retries(self, send, resource):
+        """Run one read-only request with a bounded number of attempts."""
+        for attempt in range(HTTP_MAX_RETRIES):
+            try:
+                response = send()
+                status = response.status_code
+                body = response.json() if status == 200 else None
+            except (requests.exceptions.RequestException, ValueError):
+                status, delay = "unreadable response", HTTP_RETRY_BACKOFF_SECONDS * (attempt + 1)
+            else:
+                # GraphQL reports errors, including rate limits, with status 200.
+                if status == 200 and not (isinstance(body, dict) and body.get("errors")):
+                    return response
+                delay = self._retry_delay(response, attempt)
+            if delay is None or attempt + 1 == HTTP_MAX_RETRIES:
+                break
+            self.logger.warning("Reintentando %s en %s s (status=%s)", resource, delay, status)
+            time.sleep(delay)
+        raise ETLExtractionError(f"GitHub {resource} request failed (status={status})")
+
+    def _iter_rest_pages(self, repo_path, resource, params):
+        """Yield every page of a repository collection by following rel="next"."""
+        url = f"{GITHUB_API_BASE}/repos/{repo_path}/{resource}"
+        query, visited = params, set()
+        allowed_path = rf"/(repos/{re.escape(repo_path)}|repositories/\d+)/{resource}"
+        while url:
+            if len(visited) >= MAX_COLLECTION_PAGES:
+                raise ETLExtractionError(f"GitHub {resource} pagination limit reached")
+            response = self._request_with_retries(lambda: requests.get(
+                url, headers=GITHUB_HEADERS, params=query, timeout=REQUEST_TIMEOUT_SECONDS), resource)
+            items = response.json()
+            if not isinstance(items, list):
+                raise ETLExtractionError(f"Invalid GitHub {resource} response")
+            header = response.headers.get("Link", "")
+            links = {link.get("rel"): link.get("url") for link in requests.utils.parse_header_links(header)}
+            following = links.get("next")
+            # A later page always links back, so a missing header means it was lost.
+            if (following and len(items) < params["per_page"]) or (visited and not header):
+                raise ETLExtractionError(f"GitHub {resource} pagination is incomplete")
+            visited.add(url)
+            if following:
+                target = urlsplit(following)
+                filters = parse_qs(target.query)
+                # The token only travels to the API origin, on the same collection and filters.
+                if (target.scheme != "https" or target.netloc != urlsplit(GITHUB_API_BASE).netloc
+                        or not re.fullmatch(allowed_path, target.path)
+                        or any(filters.get(key) != [str(value)] for key, value in params.items())):
+                    raise ETLExtractionError(f"GitHub {resource} pagination link is not trusted")
+                if following in visited:
+                    raise ETLExtractionError(f"GitHub {resource} pagination did not advance")
+            yield items
+            url, query = following, None
+            if url:
+                time.sleep(REQUEST_MEDIUM_DELAY_SECONDS)
+
+    def _pages_or_partial(self, repo_path, resource, params):
+        """Strict recovery propagates a failed read; legacy runs keep the pages already read."""
+        try:
+            yield from self._iter_rest_pages(repo_path, resource, params)
+        except ETLExtractionError as exc:
+            if self.strict_recovery:
+                raise
+            self.logger.warning("Conteo de %s incompleto para %s: %s", resource, repo_path, exc)
+
+    @staticmethod
+    def _is_published_since(published, since_ref, *, strict):
+        """Drafts have no publication date; an unreadable one invalidates a strict count."""
+        if published is None:
+            return False
+        published_at = pd.to_datetime(published, errors="coerce", utc=True)
+        if pd.isna(published_at):
+            if strict:
+                raise ETLExtractionError("Invalid GitHub releases response")
+            return False
+        return published_at >= since_ref
+
+    def _read_release_connection(self, repo_path, since_ref):
+        """Read all release pages once; None when the list changed while reading."""
+        owner, name = repo_path.split("/", 1)
+        seen, totals, cursors, cursor, count = set(), set(), set(), None, 0
+        while True:
+            variables = {"owner": owner, "name": name, "cursor": cursor}
+            response = self._request_with_retries(lambda: requests.post(
+                f"{GITHUB_API_BASE}/graphql", headers=GITHUB_HEADERS, timeout=REQUEST_TIMEOUT_SECONDS,
+                json={"query": RELEASES_QUERY, "variables": variables}), "releases")
+            try:
+                connection = response.json()["data"]["repository"]["releases"]
+                nodes, page = connection["nodes"], connection["pageInfo"]
+                totals.add(connection["totalCount"])
+                for node in nodes:
+                    if node["id"] not in seen:
+                        seen.add(node["id"])
+                        count += self._is_published_since(node["publishedAt"], since_ref, strict=True)
+                has_next = page["hasNextPage"]
+                cursor = page["endCursor"] if has_next else None
+            except (KeyError, TypeError) as exc:
+                raise ETLExtractionError("Invalid GitHub releases response") from exc
+            if not has_next:
+                return count if totals == {len(seen)} else None
+            if not nodes or not cursor:
+                raise ETLExtractionError("GitHub releases pagination is incomplete")
+            if cursor in cursors:
+                raise ETLExtractionError("GitHub releases pagination did not advance")
+            cursors.add(cursor)
+            if len(cursors) >= MAX_COLLECTION_PAGES:
+                raise ETLExtractionError("GitHub releases pagination limit reached")
+            time.sleep(REQUEST_SHORT_DELAY_SECONDS)
+
     def _count_releases_since(self, repo_path):
         since_ref = pd.to_datetime(FECHA_INICIO_ISO, errors="coerce", utc=True)
         if pd.isna(since_ref):
@@ -616,118 +762,45 @@ class GitHubETL(BaseETL):
                 raise ETLExtractionError("Invalid release observation window")
             return 0
 
-        releases_count = 0
-        page = 1
-        while page <= 10:
-            try:
-                response = requests.get(
-                    f"{GITHUB_API_BASE}/repos/{repo_path}/releases",
-                    headers=GITHUB_HEADERS,
-                    params={"per_page": 100, "page": page},
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                )
-            except requests.exceptions.RequestException as exc:
-                self.logger.warning(
-                    "Error de red obteniendo releases para %s: %s",
-                    repo_path,
-                    exc,
-                )
-                if self.strict_recovery:
-                    raise ETLExtractionError("GitHub releases request failed") from exc
-                break
+        if self.strict_recovery:
+            # Completeness is proven by matching totalCount, never by assuming an order.
+            for _ in range(2):
+                count = self._read_release_connection(repo_path, since_ref)
+                if count is not None:
+                    return count
+            raise ETLExtractionError("GitHub releases pagination is incomplete")
 
-            if response.status_code != 200:
-                if response.status_code == 403 and self.esperar_rate_limit(response):
-                    continue
-                self.logger.warning(
-                    "No se pudieron obtener releases para %s (status=%s)",
-                    repo_path,
-                    response.status_code,
-                )
-                if self.strict_recovery:
-                    raise ETLExtractionError("GitHub releases request failed")
-                break
-
-            releases = response.json()
-            if self.strict_recovery and not isinstance(releases, list):
-                raise ETLExtractionError("Invalid GitHub releases response")
-            if (self.strict_recovery and len(releases) < 100
-                    and 'rel="next"' in response.headers.get("Link", "")):
-                raise ETLExtractionError("GitHub releases pagination is incomplete")
-            if not isinstance(releases, list) or not releases:
-                break
-
-            for release in releases:
-                published_at = pd.to_datetime(
-                    release.get("published_at"),
-                    errors="coerce",
-                    utc=True,
-                )
-                if not pd.isna(published_at) and published_at >= since_ref:
-                    releases_count += 1
-
-            if len(releases) < 100:
-                break
-            if self.strict_recovery and page == 10:
-                raise ETLExtractionError("GitHub releases pagination limit reached")
-            page += 1
-            time.sleep(REQUEST_SHORT_DELAY_SECONDS)
-
-        return releases_count
+        # Legacy runs may be anonymous, which GraphQL rejects: keep REST and say when it is partial.
+        return sum(self._is_published_since(release.get("published_at"), since_ref, strict=False)
+                   for releases in self._pages_or_partial(repo_path, "releases", {"per_page": PER_PAGE})
+                   for release in releases)
 
     def _collect_framework_metrics(self, framework, repo_path):
-        params = {
-            "since": FECHA_INICIO_ISO,
-            "per_page": 100,
-        }
         total_commits = 0
-        page = 1
         monthly_counts = {}
         unique_contributors = set()
         seen_commits = set()
 
-        while True:
-            params["page"] = page
-            try:
-                response = requests.get(
-                    f"{GITHUB_API_BASE}/repos/{repo_path}/commits",
-                    headers=GITHUB_HEADERS,
-                    params=params,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                )
-            except requests.exceptions.RequestException as exc:
-                self.logger.error("  Error de red para %s: %s", framework, exc)
-                if self.strict_recovery:
-                    raise ETLExtractionError("GitHub commits request failed") from exc
-                break
+        params = {"since": FECHA_INICIO_ISO, "per_page": PER_PAGE}
+        # Listing from one fixed commit keeps pages stable while new commits arrive.
+        head = next(self._pages_or_partial(repo_path, "commits", {"per_page": 1}), [])
+        if head:
+            pinned = head[0].get("sha") if isinstance(head[0], dict) else None
+            if pinned:
+                params["sha"] = pinned
+            elif self.strict_recovery:
+                raise ETLExtractionError("GitHub commit identity is invalid or duplicated")
 
-            if response.status_code != 200:
-                if response.status_code == 403 and self.esperar_rate_limit(response):
-                    continue
-                self.logger.error(
-                    "  Error obteniendo commits para %s: %s",
-                    framework,
-                    response.status_code,
-                )
-                if self.strict_recovery:
-                    raise ETLExtractionError("GitHub commits request failed")
-                break
-
-            commits = response.json()
-            if self.strict_recovery and not isinstance(commits, list):
-                raise ETLExtractionError("Invalid GitHub commits response")
-            if self.strict_recovery and not commits and 'rel="next"' in response.headers.get("Link", ""):
-                raise ETLExtractionError("GitHub commits pagination is incomplete")
-            if not commits:
-                break
-
-            total_commits += len(commits)
+        for commits in self._pages_or_partial(repo_path, "commits", params):
             for commit in commits:
-                if self.strict_recovery:
-                    sha = commit.get("sha") if isinstance(commit, dict) else None
-                    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in seen_commits:
-                        raise ETLExtractionError("GitHub commit identity is invalid or duplicated")
-                    seen_commits.add(sha)
+                sha = commit.get("sha") if isinstance(commit, dict) else None
+                if self.strict_recovery and (not isinstance(sha, str)
+                        or not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in seen_commits):
+                    raise ETLExtractionError("GitHub commit identity is invalid or duplicated")
+                if sha is not None and sha in seen_commits:
+                    continue
+                seen_commits.add(sha)
+                total_commits += 1
                 commit_author = commit.get("commit", {}).get("author", {}) or {}
                 commit_committer = commit.get("commit", {}).get("committer", {}) or {}
                 month_label = self._safe_month_label(
@@ -747,14 +820,6 @@ class GitHubETL(BaseETL):
                     name = str(commit_author.get("name", "")).strip().lower()
                     if email or name:
                         unique_contributors.add(f"anon:{email}|{name}")
-
-            page += 1
-            time.sleep(REQUEST_MEDIUM_DELAY_SECONDS)
-            if page > 50:
-                if (self.strict_recovery and (len(commits) == 100
-                        or 'rel="next"' in response.headers.get("Link", ""))):
-                    raise ETLExtractionError("GitHub commits pagination limit reached")
-                break
 
         merged_prs = self._count_search_items(
             f"repo:{repo_path} is:pr is:merged merged:{FECHA_INICIO_STR}..{FECHA_FIN_STR}"
