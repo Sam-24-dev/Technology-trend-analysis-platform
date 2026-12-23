@@ -132,14 +132,22 @@ class GitHubWeeklyClient:
             raise OSError("Artifact storage transport failed") from None
 
     def _pages(self, path, *, query=""):
-        rows = []
+        rows, previous = [], None
+        joiner = "&" if query else "?"
+        # GitHub links the pages of a long list as /repositories/<id> instead of
+        # /repos/<owner>/<name>. Links are only validated, never followed: every
+        # request is built from self._root.
+        prefixes = tuple(API + base + path + query + joiner + "per_page=100&page="
+                         for base in (self._root, f"/repositories/{self.repository_id}"))
         for page in range(1, 11):
-            suffix = ("&" if query else "?") + f"per_page=100&page={page}"
-            request_path = self._root + path + query + suffix
+            request_path = self._root + path + query + joiner + f"per_page=100&page={page}"
             body, headers = self._request("GET", request_path)
             batch = json.loads(body, object_pairs_hook=_unique)
             if not isinstance(batch, list) or len(batch) > 100:
                 raise ValueError("Invalid GitHub inventory page")
+            if batch and batch == previous:
+                raise ValueError("Repeated GitHub inventory page")
+            previous = batch
             rows.extend(batch)
             link = next((value for key, value in headers.items() if key.lower() == "link"), "")
             links = {}
@@ -150,15 +158,15 @@ class GitHubWeeklyClient:
                 if match is None:
                     raise ValueError("Invalid GitHub pagination")
                 url, relation = match.groups()
-                prefix = API + self._root + path + query + ("&" if query else "?") + "per_page=100&page="
-                if (not re.fullmatch(re.escape(prefix) + r"[1-9][0-9]*", url)
-                        or relation in links):
+                number = next((url[len(prefix):] for prefix in prefixes if url.startswith(prefix)), "")
+                if not re.fullmatch(r"[1-9][0-9]*", number) or relation in links:
                     raise ValueError("Unsafe or ambiguous GitHub pagination")
-                links[relation] = url
+                links[relation] = int(number)
             if "next" not in links:
+                if links.get("last", page) != page:
+                    raise ValueError("Incomplete GitHub pagination")
                 return rows
-            expected = API + self._root + path + query + ("&" if query else "?") + f"per_page=100&page={page + 1}"
-            if links["next"] != expected:
+            if links["next"] != page + 1:
                 raise ValueError("Unsafe GitHub pagination")
         raise ValueError("GitHub inventory page limit exceeded")
 
