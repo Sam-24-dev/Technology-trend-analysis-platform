@@ -31,9 +31,19 @@ class StackOverflowETL(BaseETL):
 
     LEGACY_TREND_LANGUAGES = ("python", "javascript", "typescript")
     TRENDS_BRIDGE_TOP_N = 5
+    TREND_MONTHS = 12
+    FRAMEWORKS = ('reactjs', 'vue.js', 'angular', 'next.js', 'svelte')
+    # Public filter equal to the API default plus ".total". The built-in "total"
+    # filter drops "backoff" and the quota fields.
+    COUNT_FILTER = "!nNPvSNVZJS"
+    # Longest pause accepted from the API before failing instead.
+    MAX_WAIT_SECONDS = 300
 
     def __init__(self, *, strict_recovery=False):
         super().__init__("stackoverflow", strict_recovery=strict_recovery)
+        self._not_before = 0.0  # time.monotonic() value for the next request
+        self._blocked = None  # reason why no further request may be sent
+        self._answered = 0
 
     def definir_pasos(self):
         """Define los pasos del ETL de StackOverflow."""
@@ -57,38 +67,111 @@ class StackOverflowETL(BaseETL):
         Raises:
             ETLExtractionError: Si falla la llamada a la API.
         """
-        request_params = dict(params)
-        request_params['filter'] = 'total'
+        request_params = dict(params, filter=self.COUNT_FILTER, pagesize=0)
         if SO_API_KEY:
             request_params['key'] = SO_API_KEY
 
         for intento in range(HTTP_MAX_RETRIES):
+            self._wait_turn()
+            retry_delay = HTTP_RETRY_BACKOFF_SECONDS * (intento + 1)
             try:
                 response = requests.get(
                     SO_API_URL,
                     params=request_params,
                     timeout=REQUEST_TIMEOUT_SECONDS,
                 )
-                if response.status_code == 200:
-                    payload = response.json()
-                    if self.strict_recovery and (not isinstance(payload, dict)
-                            or type(payload.get('total')) is not int or payload['total'] < 0):
-                        raise ETLExtractionError("StackOverflow API returned an invalid total")
-                    return payload.get('total', 0)
-
-                self.logger.error(f"Error API {response.status_code}: {response.text}")
             except requests.exceptions.RequestException:
+                # The exception text carries the request URL, key included.
                 self.logger.error("Error de conexion al consultar la API de StackOverflow")
+                self._delay_next_request(retry_delay)
+                continue
 
-            if intento < HTTP_MAX_RETRIES - 1:
-                time.sleep(HTTP_RETRY_BACKOFF_SECONDS * (intento + 1))
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            fields = payload if isinstance(payload, dict) else {}
+            self._register_backoff(fields)
+            status = response.status_code
+            error_id = fields.get('error_id')
+            if status == 200 and error_id is None and payload is not None:
+                return self._read_total(fields)
+
+            # Only numbers are logged: an error body may echo the request.
+            code = error_id if type(error_id) is int else None
+            self.logger.error("Error API %s (error_id=%s)", status, code)
+            if status == 429:
+                retry_delay = self._retry_after(response)
+            elif code == 502:  # throttle_violation
+                self._blocked = "StackOverflow API throttle violation"
+                raise ETLExtractionError(self._blocked)
+            elif not (code in (500, 503)
+                      or (error_id is None and (status == 200 or status >= 500))):
+                raise ETLExtractionError(
+                    f"StackOverflow API rejected the query (HTTP {status}, error_id {code})")
+            self._delay_next_request(retry_delay)
 
         raise ETLExtractionError("StackOverflow API no disponible tras reintentos")
+
+    def _wait_turn(self):
+        """Waits out any pause owed to the API before the next request."""
+        if self._blocked:
+            raise ETLExtractionError(self._blocked)
+        wait = self._not_before - time.monotonic()
+        if wait > self.MAX_WAIT_SECONDS:
+            raise ETLExtractionError(f"StackOverflow API asks to wait {wait:.0f}s; stopping")
+        if wait > 0:
+            time.sleep(wait)
+
+    def _delay_next_request(self, seconds):
+        self._not_before = max(self._not_before, time.monotonic() + seconds)
+
+    def _register_backoff(self, fields):
+        """Applies "backoff" to the next call of the method, from any query."""
+        if 'backoff' not in fields:
+            return
+        backoff = fields['backoff']
+        if type(backoff) is not int or backoff < 0:
+            raise ETLExtractionError("StackOverflow API returned an invalid backoff")
+        self._delay_next_request(backoff)
+
+    def _retry_after(self, response):
+        value = response.headers.get("Retry-After")
+        if isinstance(value, str) and value.isascii() and value.isdigit():
+            return int(value)
+        self._blocked = "StackOverflow API throttled without a usable Retry-After"
+        raise ETLExtractionError(self._blocked)
+
+    def _read_total(self, fields):
+        total = fields.get('total')
+        if type(total) is not int or total < 0:
+            raise ETLExtractionError("StackOverflow API returned an invalid total")
+        self._answered += 1
+        remaining = fields.get('quota_remaining')
+        if type(remaining) is not int:
+            return total
+        if self._answered == 1:
+            self.logger.info("Cuota StackOverflow restante: %d", remaining)
+        if remaining <= 0:
+            self._blocked = "StackOverflow API quota exhausted"
+        pending = self._planned_queries() - self._answered
+        if self.strict_recovery and remaining < pending:
+            raise ETLExtractionError(
+                f"StackOverflow API quota too low: {remaining} left, {pending} needed")
+        return total
+
+    def _volume_languages(self):
+        return SO_TOP_LANGUAGES or ['python', 'javascript', 'typescript', 'java', 'go']
+
+    def _planned_queries(self):
+        """Successful queries a complete run needs."""
+        return (len(self._volume_languages()) + 2 * len(self.FRAMEWORKS)
+                + self.TREND_MONTHS * len(self._trend_collection_languages()))
 
     def extraer_volumen_preguntas(self):
         """Extrae el volumen anual de preguntas por lenguaje desde StackOverflow."""
         self.logger.info("[1/3] Obteniendo volumen TOTAL de preguntas...")
-        languages = SO_TOP_LANGUAGES or ['python', 'javascript', 'typescript', 'java', 'go']
+        languages = self._volume_languages()
         data_volumen = []
         errores = 0
 
@@ -124,7 +207,7 @@ class StackOverflowETL(BaseETL):
     def calcular_tasa_aceptacion(self):
         """Calcula tasas de respuestas aceptadas por framework como métrica de madurez."""
         self.logger.info("[2/3] Calculando metricas de madurez...")
-        frameworks = ['reactjs', 'vue.js', 'angular', 'next.js', 'svelte']
+        frameworks = self.FRAMEWORKS
         data_madurez = []
         errores = 0
 
@@ -183,7 +266,7 @@ class StackOverflowETL(BaseETL):
         inicio_year = FECHA_INICIO.year
         inicio_month = FECHA_INICIO.month
 
-        for i in range(12):
+        for i in range(self.TREND_MONTHS):
             mes_idx = (inicio_month + i - 1) % 12 + 1
             year = inicio_year + (inicio_month + i - 1) // 12
             nombre_mes = calendar.month_abbr[mes_idx]
