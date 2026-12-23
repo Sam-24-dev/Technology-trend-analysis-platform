@@ -1,0 +1,128 @@
+# Temporary diagnostic for PR #144. It must never be merged into main.
+name: GraphQL releases probe
+
+on:
+  push:
+    branches: [probe/graphql-releases]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Releases with github.token
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the code under test is the pull request head
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/graphql_releases_probe.yml"
+          published=$(git ls-remote origin refs/heads/fix/weekly-etl-pagination-and-recovery-fixtures | cut -f1)
+          test "$(git rev-parse HEAD^)" = "$published"
+          echo "candidate: $published"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r backend/requirements.lock
+      - name: Count releases with the extractor and github.token
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: backend
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python - <<'PY'
+          import sys
+          import time
+
+          import requests
+
+          import github_etl
+          from config.settings import FRAMEWORK_REPOS, GITHUB_API_BASE, GITHUB_HEADERS
+          from exceptions import ETLExtractionError
+
+          MAX_GRAPHQL_REQUESTS = 98  # one point each, below the authorized 100
+          EXPECTED_IDS = {
+              "react/react": 10270250,
+              "vuejs/core": 137078487,
+              "angular/angular": 24195339,
+              "sveltejs/svelte": 74293321,
+              "vercel/next.js": 70107786,
+          }
+          real_post = requests.post
+          log = {"requests": 0, "reads": 0, "pages": 0, "ids": [], "totals": set(), "headers": []}
+
+
+          def observed_post(url, **kwargs):
+              """Pass-through: same request through requests, only the reply is read."""
+              if log["requests"] >= MAX_GRAPHQL_REQUESTS:
+                  raise SystemExit("STOP: GraphQL request budget reached")
+              log["requests"] += 1
+              response = real_post(url, **kwargs)
+              log["headers"].append(tuple(response.headers.get(f"X-RateLimit-{name}")
+                                          for name in ("Resource", "Limit", "Used", "Remaining")))
+              variables = kwargs["json"].get("variables") or {}
+              if "owner" in variables:
+                  if variables["cursor"] is None:  # a new read of the whole list
+                      log["reads"] += 1
+                      log["pages"], log["ids"], log["totals"] = 0, [], set()
+                  try:
+                      releases = response.json()["data"]["repository"]["releases"]
+                      log["totals"].add(releases["totalCount"])
+                      log["ids"] += [node["id"] for node in releases["nodes"]]
+                      log["pages"] += 1
+                  except (ValueError, KeyError, TypeError):
+                      pass
+              return response
+
+
+          def quota():
+              reply = observed_post(f"{GITHUB_API_BASE}/graphql", headers=GITHUB_HEADERS, timeout=10,
+                                    json={"query": "query { rateLimit { limit remaining used } }"})
+              return (reply.json().get("data") or {}).get("rateLimit")
+
+
+          github_etl.requests.post = observed_post
+          assert GITHUB_HEADERS.get("Authorization"), "the extractor has no token"
+          etl = github_etl.GitHubETL(strict_recovery=True)
+          print(f"window starts: {github_etl.FECHA_INICIO_ISO}")
+          print(f"quota before: {quota()}")
+          failed = []
+          for framework, repo in FRAMEWORK_REPOS.items():
+              reply = requests.get(f"{GITHUB_API_BASE}/repos/{repo}", headers=GITHUB_HEADERS,
+                                   timeout=10, allow_redirects=False)
+              body = reply.json() if reply.status_code == 200 else {}
+              identity = body.get("full_name") == repo and body.get("id") == EXPECTED_IDS.get(repo)
+              log.update(reads=0, pages=0, ids=[], totals=set())
+              sent, started = log["requests"], time.monotonic()
+              try:
+                  eligible, outcome = etl._count_releases_since(repo), "OK"
+              except ETLExtractionError as exc:
+                  eligible, outcome = None, str(exc)
+              except Exception as exc:  # only the type: never echo request details
+                  eligible, outcome = None, f"unexpected {type(exc).__name__}"
+              distinct = len(set(log["ids"]))
+              consistent = log["totals"] == {distinct}
+              passed = identity and outcome == "OK" and consistent and distinct == len(log["ids"])
+              if repo == "vercel/next.js":
+                  passed = passed and distinct > 1000
+              failed += [] if passed else [framework]
+              print(f"{'PASS' if passed else 'FAIL'} {framework}: repo={repo} "
+                    f"status={reply.status_code} full_name={body.get('full_name')} id={body.get('id')} "
+                    f"identity={identity}")
+              print(f"     outcome={outcome} reads={log['reads']} pages={log['pages']} "
+                    f"requests={log['requests'] - sent} releases={len(log['ids'])} distinct={distinct} "
+                    f"duplicates={len(log['ids']) - distinct} totalCount={sorted(log['totals'])} "
+                    f"consistent={consistent} eligible={eligible} seconds={time.monotonic() - started:.1f}")
+          print(f"quota after: {quota()}")
+          print(f"graphql requests sent: {log['requests']}")
+          print(f"first reply headers (resource, limit, used, remaining): {log['headers'][0]}")
+          print(f"last reply headers  (resource, limit, used, remaining): {log['headers'][-1]}")
+          if failed:
+              sys.exit(f"probe failed for: {', '.join(failed)}")
+          print("probe passed for all configured frameworks")
+          PY
