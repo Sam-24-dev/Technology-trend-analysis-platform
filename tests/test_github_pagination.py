@@ -94,6 +94,14 @@ def test_counts_every_eligible_record_beyond_the_former_caps(github, commits, re
     assert all(host == "api.github.com" for host, _, _ in github.calls)
 
 
+def test_search_queries_name_the_record_type_they_count(github):
+    """The response check derives the expected type from the query, so the query is pinned here."""
+    collect()
+    window = f"{github_etl.FECHA_INICIO_STR}..{github_etl.FECHA_FIN_STR}"
+    assert [query["q"] for _, path, query in github.calls if path == "/search/issues"] == [
+        f"repo:o/r is:pr is:merged merged:{window}", f"repo:o/r is:issue closed:{window}"]
+
+
 def test_drafts_are_not_counted(github):
     github.releases.append(release("draft", None))
     assert collect()["releases_count"] == 200
