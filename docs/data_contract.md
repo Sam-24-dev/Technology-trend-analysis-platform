@@ -24,6 +24,13 @@ python backend/validate_csv_contract.py --pandera-strict
 python backend/validate_csv_contract.py --no-strict --skip-pandera
 ```
 
+### GitHub framework commits
+
+- Window: whole UTC days, from 00:00:00Z 365 days before the reference date to 23:59:59Z on the reference date, both included.
+- Selection and month: the committer date, which is what GitHub's `since`/`until` filter on. Strict recovery never falls back to the author date.
+- The window usually spans 13 calendar months, so the first and last ones are partial.
+- For each framework the monthly series adds up to `commits_2025`; the recovery builder refuses to build otherwise.
+
 ## 2) Contrato de Producto de Datos (Manifest)
 
 Fuente de verdad:

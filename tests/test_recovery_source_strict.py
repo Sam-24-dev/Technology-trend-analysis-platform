@@ -201,9 +201,11 @@ def test_search_rejects_contradictory_page(extractor, monkeypatch, items, total)
 
 
 def test_duplicate_commit_across_pages_is_not_counted(extractor, monkeypatch):
-    commit = {"sha": "a" * 40, "commit": {"author": {"date": "2026-01-01T00:00:00Z"}}}
+    day = {"date": github_etl.FECHA_FIN_STR + "T00:00:00Z"}
+    commit = {"sha": "a" * 40, "commit": {"author": day, "committer": day}}
     following = ("https://api.github.com/repos/owner/repo/commits"
-                 f"?since={github_etl.FECHA_INICIO_ISO}&per_page=100&sha={'a' * 40}&page=2")
+                 f"?since={github_etl.FECHA_INICIO_ISO}&until={github_etl.FECHA_FIN_ISO}"
+                 f"&per_page=100&sha={'a' * 40}&page=2")
     link = {"Link": f'<{following}>; rel="next"'}
     page = [commit] + [{**commit, "sha": f"{n:040x}"} for n in range(99)]
     previous = {"Link": f'<{following[:-1]}1>; rel="prev"'}
@@ -236,11 +238,13 @@ def test_commits_limit_rejects_a_remaining_next_page(extractor, monkeypatch):
     def next_page(url, **kwargs):
         pages.append(url)
         size = (kwargs["params"] or {}).get("per_page", 100)
-        query = f"since={github_etl.FECHA_INICIO_ISO}&per_page={size}&page={len(pages) + 1}"
+        query = (f"since={github_etl.FECHA_INICIO_ISO}&until={github_etl.FECHA_FIN_ISO}"
+                 f"&per_page={size}&page={len(pages) + 1}")
         if size == 100:
             query += f"&sha={0:040x}"
         commits = [{"sha": f"{len(pages) * 100 + i:040x}" if len(pages) > 1 else f"{0:040x}",
-                    "commit": {"author": {"date": "2026-01-01T00:00:00Z"}}} for i in range(size)]
+                    "commit": {role: {"date": github_etl.FECHA_FIN_STR + "T00:00:00Z"}
+                               for role in ("author", "committer")}} for i in range(size)]
         link = f'<https://api.github.com/repos/owner/repo/commits?{query}>; rel="next"'
         return response(200, commits, {"Link": link})
 
