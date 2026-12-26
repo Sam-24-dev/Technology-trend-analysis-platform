@@ -390,3 +390,74 @@ def test_inventory_finds_a_weekly_pull_request_past_the_first_page(monkeypatch):
         return Response([]) if "/branches?" in url else paged(method, url, **kwargs)
     monkeypatch.setattr(session, "request", request)
     assert [pr["number"] for pr in paged_client(session).inventory()["pull_requests"]] == [500]
+
+
+def page_link(**relations):
+    return {"Link": ", ".join(linked(NEXT[:-1] + str(number), rel) for rel, number in relations.items())}
+
+
+def numbered(start, stop):
+    return [{"number": number} for number in range(start, stop)]
+
+
+def serve(session, monkeypatch, pages):
+    queue = [Response(rows, headers=headers) for rows, headers in pages]
+    monkeypatch.setattr(session, "request", lambda *args, **kwargs: queue.pop(0))
+
+
+FIRST = (numbered(0, 100), page_link(next=2, last=3))
+
+
+@pytest.mark.parametrize("pages", [
+    [FIRST, (numbered(100, 145), {})],
+    [FIRST, (numbered(100, 200), {})],
+    [FIRST, (numbered(100, 145), page_link(prev=1, first=1))],
+    [FIRST, (numbered(100, 200), page_link(next=3, last=4)), (numbered(200, 300), page_link(next=4, last=4)),
+     (numbered(300, 310), {})],
+    [FIRST, (numbered(100, 145), page_link(last=2))],
+    [(numbered(0, 100), page_link(next=2, last=1)), (numbered(100, 145), {})],
+    [(numbered(0, 100), page_link(next=2)), ([], {})],
+    [(numbered(0, 100), page_link(next=2, last=2)), ([], page_link(prev=1, first=1))],
+    [FIRST, (numbered(100, 200), page_link(next=3, last=3)), (numbered(0, 100), page_link(prev=2, first=1))],
+    [(numbered(0, 100), page_link(next=2, last=2)), (numbered(99, 145), page_link(prev=1, first=1))],
+    [([{"number": 1}, {"number": 1}], {})],
+    [([{"name": "main"}], page_link(next=2)), ([{"name": "main"}], {})],
+    [([{"state": "open"}], {})],
+    [([], page_link(next=2)), (numbered(0, 45), {})],
+    [(numbered(0, 100), page_link(next=2)), (numbered(100, 200), page_link(next=3, last=4)), (numbered(200, 245), {})],
+    [(["main"], {})],
+    [(numbered(0, 101), {})],
+], ids=["last-3-short-page-2-without-link", "last-3-full-page-2-without-link", "last-3-ends-at-2",
+        "last-grows", "last-shrinks", "next-beyond-last", "empty-next-page", "empty-announced-last-page",
+        "first-page-served-again", "row-repeated-across-pages", "row-repeated-within-page",
+        "branch-repeated-across-pages", "row-without-identity", "empty-first-page-with-next",
+        "last-announced-after-page-1", "row-not-an-object", "oversized-page"])
+def test_incomplete_or_contradictory_inventory_is_rejected(monkeypatch, pages):
+    session = PagedSession([])
+    serve(session, monkeypatch, pages)
+    with pytest.raises(ValueError, match="pagination|inventory"):
+        paged_client(session)._pages("/pulls", query="?state=all")
+
+
+def test_last_is_not_required_when_github_omits_it(monkeypatch):
+    session = PagedSession([])
+    serve(session, monkeypatch, [(numbered(0, 100), page_link(next=2)), (numbered(100, 200), page_link(next=3)),
+                                 (numbered(200, 201), page_link(prev=2, first=1))])
+    assert paged_client(session)._pages("/pulls", query="?state=all") == numbered(0, 201)
+
+
+def test_incomplete_inventory_prevents_every_publication_write(client, monkeypatch):
+    instance, session = client
+    served = session.request
+    def request(method, url, **kwargs):
+        if method == "GET" and "/pulls?state=all" in url:
+            next_url = url.removesuffix("page=1") + "page="
+            header = f'<{next_url}2>; rel="next", <{next_url}3>; rel="last"'
+            return Response(numbered(0, 100), headers={"Link": header}) if url.endswith("page=1") else Response([])
+        return served(method, url, **kwargs)
+    monkeypatch.setattr(session, "request", request)
+    with pytest.raises(ValueError, match="pagination"):
+        publish_weekly_data(instance, run_started_utc=MONDAY, candidate_sha=SHA, repository_id=10,
+                            verify=lambda: True)
+    assert not [call for call in session.calls if call[0] == "POST"]
+    assert not session.branches and not session.prs

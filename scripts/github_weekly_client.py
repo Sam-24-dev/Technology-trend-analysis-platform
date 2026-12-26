@@ -132,7 +132,7 @@ class GitHubWeeklyClient:
             raise OSError("Artifact storage transport failed") from None
 
     def _pages(self, path, *, query=""):
-        rows, previous = [], None
+        rows, seen, last = [], set(), None
         joiner = "&" if query else "?"
         # GitHub links the pages of a long list as /repositories/<id> instead of
         # /repos/<owner>/<name>. Links are only validated, never followed: every
@@ -145,9 +145,12 @@ class GitHubWeeklyClient:
             batch = json.loads(body, object_pairs_hook=_unique)
             if not isinstance(batch, list) or len(batch) > 100:
                 raise ValueError("Invalid GitHub inventory page")
-            if batch and batch == previous:
-                raise ValueError("Repeated GitHub inventory page")
-            previous = batch
+            # A repeated item means the pages overlap or one was served again, so others may be unread.
+            for row in batch:
+                identity = row.get("number", row.get("name")) if isinstance(row, dict) else None
+                if not isinstance(identity, (int, str)) or identity in seen:
+                    raise ValueError("Repeated or unidentified GitHub inventory item")
+                seen.add(identity)
             rows.extend(batch)
             link = next((value for key, value in headers.items() if key.lower() == "link"), "")
             links = {}
@@ -162,8 +165,15 @@ class GitHubWeeklyClient:
                 if not re.fullmatch(r"[1-9][0-9]*", number) or relation in links:
                     raise ValueError("Unsafe or ambiguous GitHub pagination")
                 links[relation] = int(number)
+            # GitHub may omit "last", but once announced it must hold for every later page.
+            if "last" in links:
+                if last not in (None, links["last"]):
+                    raise ValueError("Inconsistent GitHub pagination")
+                last = links["last"]
+            if not batch and (page > 1 or "next" in links):
+                raise ValueError("Incomplete GitHub pagination")
             if "next" not in links:
-                if links.get("last", page) != page:
+                if last not in (None, page):
                     raise ValueError("Incomplete GitHub pagination")
                 return rows
             if links["next"] != page + 1:
