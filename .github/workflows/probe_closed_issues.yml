@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r backend/requirements.lock
-      - run: python probe/closed_issues_probe.py A
+      - run: python probe/verify_fix.py A
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -46,6 +46,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r backend/requirements.lock
-      - run: python probe/closed_issues_probe.py B
+      - run: python probe/verify_fix.py B
         env:
           GITHUB_TOKEN: ${{ github.token }}
