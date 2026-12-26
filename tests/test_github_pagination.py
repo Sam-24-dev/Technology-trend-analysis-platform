@@ -30,7 +30,8 @@ class FakeGitHub:
     def __init__(self, commits=0, releases=0):
         day = github_etl.FECHA_FIN_STR + "T00:00:00Z"
         self.commits = [{"sha": f"{i:040x}", "author": {"login": f"user{i % 37}"},
-                         "commit": {"author": {"date": day}}} for i in range(commits)]
+                         "commit": {"author": {"date": day}, "committer": {"date": day}}}
+                        for i in range(commits)]
         # Every fifth release predates the window, so no ordering shortcut can be right.
         self.releases = [release(f"R{i}", "2000-01-01T00:00:00Z" if i % 5 == 0 else day)
                          for i in range(releases)]
@@ -132,8 +133,8 @@ def untrusted(url):
 
 
 def repeat_page(reply):
-    query = urlencode({"since": github_etl.FECHA_INICIO_ISO, "per_page": 100,
-                       "sha": f"{0:040x}", "page": 2})
+    query = urlencode({"since": github_etl.FECHA_INICIO_ISO, "until": github_etl.FECHA_FIN_ISO,
+                       "per_page": 100, "sha": f"{0:040x}", "page": 2})
     relink(reply, f"{API}/repositories/1/commits?{query}")
 
 

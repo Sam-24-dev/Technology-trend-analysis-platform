@@ -154,11 +154,10 @@ def realistic_core(core):
 )
 @pytest.mark.parametrize("include_ui", [False, True])
 def test_github_months_respect_canonical_observation_month(realistic_core, tmp_path, month, commits, rejected, include_ui):
-    root, context, hashes, _ = realistic_core
     name = "datos/latest/github_commits_frameworks_monthly.csv"
     data = f"framework,month,commits\nReact,{month},{commits}\n".encode()
-    (root / name).write_bytes(data)
-    hashes[name] = hashlib.sha256(data).hexdigest()
+    root, context, hashes = replace_commit_datasets(
+        realistic_core, f"React,{commits}\n".encode(), f"React,{month},{commits}\n".encode())
     target = tmp_path.parent / (tmp_path.name + "-github-month")
     if rejected:
         with pytest.raises(ValueError, match="Future monthly data: github_commits_frameworks_monthly"):
@@ -520,3 +519,41 @@ def test_ui_assets_from_realistic_core_without_history(realistic_core, tmp_path,
         build_core_recovery_bundle(root, tmp_path.parent / (tmp_path.name + "-bad-json"),
                                    summaries=context["canonical_summaries"], expected_sha256=hashes,
                                    clock=context["clock"], include_ui=True)
+
+
+def replace_commit_datasets(realistic_core, totals, monthly):
+    root, context, hashes, _ = realistic_core
+    for dataset, data in (("github_commits_frameworks", b"framework,commits_2025\n" + totals),
+                          ("github_commits_frameworks_monthly", b"framework,month,commits\n" + monthly)):
+        path = "datos/latest/" + dataset + ".csv"
+        (root / path).write_bytes(data)
+        hashes[path] = hashlib.sha256(data).hexdigest()
+        summary = next(s for s in context["canonical_summaries"] if s["dataset"] == dataset)
+        summary["row_count"] = data.count(b"\n") - 1
+    return root, context, hashes
+
+
+@pytest.mark.parametrize(("totals", "monthly"), [
+    (b"React,42\n", b"React,2026-01,41\n"),
+    (b"React,42\n", b"React,2026-01,42\nReact,2026-02,1\n"),
+    (b"React,42\nVue,0\n", b"React,2026-01,42\n"),
+    (b"React,42\n", b"React,2026-01,42\nVue,2026-01,0\n"),
+    (b"React,42\nVue,8\n", b"React,2026-01,8\nVue,2026-01,42\n"),
+    (b"React,7\nReact,42\n", b"React,2026-01,42\n"),
+])
+def test_recovery_rejects_a_series_that_contradicts_the_commit_totals(realistic_core, tmp_path, totals, monthly):
+    root, context, hashes = replace_commit_datasets(realistic_core, totals, monthly)
+    target = tmp_path.parent / (tmp_path.name + "-bundle")
+    with pytest.raises(ValueError, match="GitHub monthly commits differ from the framework totals"):
+        build_core_recovery_bundle(root, target, summaries=context["canonical_summaries"],
+                                   expected_sha256=hashes, clock=context["clock"], include_ui=True)
+    assert not (target / "frontend/assets/data/github_frameworks_history.json").exists()
+
+
+def test_recovery_accepts_quiet_months_and_frameworks_that_add_up(realistic_core, tmp_path):
+    root, context, hashes = replace_commit_datasets(
+        realistic_core, b"React,42\nVue,0\n", b"React,2026-01,40\nReact,2026-02,2\nVue,2026-01,0\n")
+    target = tmp_path.parent / (tmp_path.name + "-bundle")
+    build_core_recovery_bundle(root, target, summaries=context["canonical_summaries"],
+                               expected_sha256=hashes, clock=context["clock"], include_ui=True)
+    assert (target / "frontend/assets/data/github_frameworks_history.json").exists()

@@ -79,6 +79,16 @@ def _public_so_trends_csv(data, updated_at):
     return observed.to_csv(index=False, lineterminator="\n").encode("utf-8")
 
 
+def _check_monthly_commits(destination):
+    """Each framework total and its monthly series describe the same commits, or nothing is built."""
+    totals, monthly = (pd.read_csv(destination / f"datos/latest/{name}.csv")
+                       for name in ("github_commits_frameworks", "github_commits_frameworks_monthly"))
+    declared = totals.set_index(totals["framework"].astype(str).str.strip())["commits_2025"]
+    summed = monthly.groupby(monthly["framework"].astype(str).str.strip())["commits"].sum()
+    if not declared.index.is_unique or declared.to_dict() != summed.to_dict():
+        raise ValueError("GitHub monthly commits differ from the framework totals")
+
+
 def export_recovery_assets(destination, summaries, generated_at):
     """Export current-only core assets inside the caller's exclusive directory."""
     destination = Path(destination)
@@ -170,6 +180,7 @@ def export_recovery_assets(destination, summaries, generated_at):
             expected = (accepted.div(total.where(total != 0)).fillna(0) * 100).round(2)
             if (accepted > total).any() or (reported > 100).any() or ((reported - expected).abs() > 0.01).any():
                 raise ValueError("Contradictory Stack Overflow acceptance values")
+    _check_monthly_commits(destination)
     for dataset in PUBLIC_DATASETS:
         data = (destination / f"datos/latest/{dataset}.csv").read_bytes()
         if dataset == "so_tendencias_mensuales":

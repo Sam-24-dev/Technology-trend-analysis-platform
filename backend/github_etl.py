@@ -19,7 +19,7 @@ from config.settings import (
     GITHUB_API_BASE, GITHUB_HEADERS, MAX_REPOS, PER_PAGE,
     GITHUB_MIN_CLASSIFIABLE_REPOS, GITHUB_FALLBACK_CLASSIFIABLE_REPOS,
     FRAMEWORK_REPOS,
-    FECHA_INICIO_STR, FECHA_FIN_STR, FECHA_INICIO_ISO,
+    FECHA_INICIO_STR, FECHA_FIN_STR, FECHA_INICIO_ISO, FECHA_FIN_ISO,
     DATOS_HISTORY_DIR,
     REQUEST_TIMEOUT_SECONDS, HTTP_MAX_RETRIES, HTTP_RETRY_BACKOFF_SECONDS,
     REQUEST_PAGE_DELAY_SECONDS, REQUEST_MEDIUM_DELAY_SECONDS, REQUEST_SHORT_DELAY_SECONDS
@@ -570,11 +570,13 @@ class GitHubETL(BaseETL):
         return commits_prev, snapshot_date
 
     @staticmethod
-    def _safe_month_label(value):
-        parsed = pd.to_datetime(value, errors="coerce", utc=True)
-        if pd.isna(parsed):
+    def _commit_moment(value):
+        """UTC instant of a commit timestamp; None when missing, unreadable or without a zone."""
+        try:
+            moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
             return None
-        return parsed.strftime("%Y-%m")
+        return moment.astimezone(timezone.utc) if moment.tzinfo else None
 
     @staticmethod
     def _compute_growth(current_value, previous_value):
@@ -814,7 +816,9 @@ class GitHubETL(BaseETL):
         unique_contributors = set()
         seen_commits = set()
 
-        params = {"since": FECHA_INICIO_ISO, "per_page": PER_PAGE}
+        # GitHub selects by committer date, both limits included; months must use that same date.
+        params = {"since": FECHA_INICIO_ISO, "until": FECHA_FIN_ISO, "per_page": PER_PAGE}
+        since, until = self._commit_moment(FECHA_INICIO_ISO), self._commit_moment(FECHA_FIN_ISO)
         # Listing from one fixed commit keeps pages stable while new commits arrive.
         head = next(self._pages_or_partial(repo_path, "commits", {"per_page": 1}), [])
         if head:
@@ -833,15 +837,20 @@ class GitHubETL(BaseETL):
                 if sha is not None and sha in seen_commits:
                     continue
                 seen_commits.add(sha)
-                total_commits += 1
                 commit_author = commit.get("commit", {}).get("author", {}) or {}
                 commit_committer = commit.get("commit", {}).get("committer", {}) or {}
-                month_label = self._safe_month_label(
-                    commit_author.get("date") or commit_committer.get("date")
-                )
-                if self.strict_recovery and not month_label:
-                    raise ETLExtractionError("GitHub commit has no valid date")
-                if month_label:
+                committed = self._commit_moment(commit_committer.get("date"))
+                if self.strict_recovery and committed is None:
+                    raise ETLExtractionError("GitHub commit has no valid committer date")
+                if committed is not None and not since <= committed <= until:
+                    if self.strict_recovery:
+                        raise ETLExtractionError("GitHub commit is outside the observation window")
+                    continue
+                total_commits += 1
+                # Only legacy runs reach the author date: strict recovery already required the other.
+                dated = committed or self._commit_moment(commit_author.get("date"))
+                if dated:
+                    month_label = dated.strftime("%Y-%m")
                     monthly_counts[month_label] = monthly_counts.get(month_label, 0) + 1
 
                 author = commit.get("author") or {}

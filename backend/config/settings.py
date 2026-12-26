@@ -177,10 +177,14 @@ if _reference_date:
 else:
     FECHA_FIN = datetime.now(timezone.utc)
 
+# The window's calendar dates are UTC even when the reference carries another offset.
+FECHA_FIN = FECHA_FIN.astimezone(timezone.utc)
 FECHA_INICIO = FECHA_FIN - timedelta(days=365)
 
 FECHA_INICIO_STR = FECHA_INICIO.strftime("%Y-%m-%d")
 FECHA_FIN_STR = FECHA_FIN.strftime("%Y-%m-%d")
+# Whole UTC days, both ends included.
 FECHA_INICIO_ISO = FECHA_INICIO.strftime("%Y-%m-%dT00:00:00Z")
+FECHA_FIN_ISO = FECHA_FIN.strftime("%Y-%m-%dT23:59:59Z")
 FECHA_INICIO_TIMESTAMP = int(FECHA_INICIO.timestamp())
 
