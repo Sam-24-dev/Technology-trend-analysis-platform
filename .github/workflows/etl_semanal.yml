@@ -28,6 +28,12 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Without issues: read, search silently answers is:issue with pull requests.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
     outputs:
       evidence: ${{ steps.extract.outputs.recovery_evidence }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}

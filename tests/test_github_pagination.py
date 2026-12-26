@@ -41,7 +41,7 @@ class FakeGitHub:
         query = dict(parse_qsl(parts.query)) | {k: str(v) for k, v in (params or {}).items()}
         self.calls.append((parts.netloc, parts.path, query))
         if parts.path == "/search/issues":
-            return Reply({"total_count": 0, "incomplete_results": False})
+            return Reply({"total_count": 0, "incomplete_results": False, "items": []})
         kind = parts.path.rsplit("/", 1)[1]
         size, page = int(query["per_page"]), int(query.get("page", 1))
         if kind == "releases" and page * size > 1000:
