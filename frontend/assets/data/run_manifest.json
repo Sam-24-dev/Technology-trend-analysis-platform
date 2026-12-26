@@ -1,58 +1,72 @@
 {
-  "manifest_version": "1.0.0",
-  "generated_at_utc": "2026-10-26T15:30:27Z",
-  "source_window_start_utc": "2025-10-26T15:30:27Z",
-  "source_window_end_utc": "2026-10-26T15:30:27Z",
+  "manifest_version": "1.1.0",
+  "generated_at_utc": "2026-12-26T02:31:13.185940Z",
+  "source_window_start_utc": "2026-12-26T02:23:05.552040Z",
+  "source_window_end_utc": "2026-12-26T02:31:13.185940Z",
   "quality_gate_status": "pass_with_warnings",
   "degraded_mode": true,
   "available_sources": [
     "github",
-    "stackoverflow",
-    "reddit"
+    "stackoverflow"
   ],
   "dataset_summaries": [
     {
       "dataset": "github_ai_repos_insights",
       "row_count": 1,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:11Z"
+      "updated_at_utc": "2026-12-26T02:27:13.462985Z"
     },
     {
       "dataset": "github_commits_frameworks",
       "row_count": 5,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:23Z"
+      "updated_at_utc": "2026-12-26T02:29:43.434664Z"
     },
     {
       "dataset": "github_commits_frameworks_monthly",
       "row_count": 65,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:11Z"
+      "updated_at_utc": "2026-12-26T02:29:43.436937Z"
     },
     {
       "dataset": "github_correlacion",
       "row_count": 100,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:24Z"
+      "updated_at_utc": "2026-12-26T02:30:39.351449Z"
     },
     {
       "dataset": "github_lenguajes",
       "row_count": 10,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:11Z"
+      "updated_at_utc": "2026-12-26T02:27:13.426439Z"
     },
     {
       "dataset": "github_repos_2025",
       "row_count": 3000,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:11Z"
+      "updated_at_utc": "2026-12-26T02:27:13.418392Z"
     },
     {
-      "dataset": "interseccion_github_reddit",
+      "dataset": "so_tasa_aceptacion",
+      "row_count": 5,
+      "quality_status": "pass",
+      "updated_at_utc": "2026-12-26T02:23:09.879535Z"
+    },
+    {
+      "dataset": "so_tendencias_mensuales",
+      "row_count": 12,
+      "quality_status": "pass",
+      "updated_at_utc": "2026-12-26T02:24:02.588953Z"
+    },
+    {
+      "dataset": "so_volumen_preguntas",
       "row_count": 10,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T03:48:48Z"
-    },
+      "updated_at_utc": "2026-12-26T02:23:05.552040Z"
+    }
+  ],
+  "community_status": "historical",
+  "historical_datasets": [
     {
       "dataset": "reddit_sentimiento_frameworks",
       "row_count": 5,
@@ -66,32 +80,15 @@
       "updated_at_utc": "2026-10-26T03:48:48Z"
     },
     {
-      "dataset": "so_tasa_aceptacion",
-      "row_count": 5,
-      "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:24Z"
-    },
-    {
-      "dataset": "so_tendencias_mensuales",
-      "row_count": 12,
-      "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:24Z"
-    },
-    {
-      "dataset": "so_volumen_preguntas",
+      "dataset": "interseccion_github_reddit",
       "row_count": 10,
       "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:24Z"
-    },
-    {
-      "dataset": "trend_score",
-      "row_count": 22,
-      "quality_status": "pass",
-      "updated_at_utc": "2026-10-26T15:30:23Z"
+      "updated_at_utc": "2026-10-26T03:48:48Z"
     }
   ],
+  "trend_score_status": "blocked_recovery",
+  "notes": "Recovery contract; no new Trend Score v1. Archive context: 030e6b3b01ad284ec6862e939c24e00d4c252786",
   "total_repos_extraidos": 3000,
-  "total_repos_clasificables": 2583,
-  "so_languages_count": 10,
-  "notes": "Reddit source package used; public source time is extraction time."
+  "total_repos_clasificables": 2831,
+  "so_languages_count": 10
 }

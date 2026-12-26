@@ -1,8 +1,8 @@
 {
-  "generated_at_utc": "2026-10-26T15:30:25Z",
+  "generated_at_utc": "2026-12-26T02:31:13.185940Z",
   "dataset": "home_highlights",
   "source_mode": "bridges",
-  "candidate_count": 9,
+  "candidate_count": 6,
   "dashboard_signals": {
     "github": {
       "graph_1": {
@@ -10,24 +10,24 @@
         "source": "github_lenguajes_public.summary.leader",
         "payload": {
           "lenguaje": "Python",
-          "repos_count": 867,
-          "share_pct": 30.95
+          "repos_count": 820,
+          "share_pct": 28.97
         },
         "summary": {
           "leader": {
             "lenguaje": "Python",
-            "repos_count": 867,
-            "share_pct": 30.95
+            "repos_count": 820,
+            "share_pct": 28.97
           },
           "runner_up": {
             "lenguaje": "TypeScript",
-            "repos_count": 706,
-            "share_pct": 25.21
+            "repos_count": 656,
+            "share_pct": 23.17
           },
           "language_count": 10,
-          "total_classifiable_repos": 2583,
-          "leader_gap_repos": 161,
-          "leader_gap_share_pct": 5.74
+          "total_classifiable_repos": 2600,
+          "leader_gap_repos": 164,
+          "leader_gap_share_pct": 5.8
         }
       },
       "graph_2": {
@@ -37,57 +37,41 @@
           "framework": "Next.js",
           "repo": "vercel/next.js",
           "ranking": 1,
-          "commits_2025": 4989,
-          "delta_commits": 12,
-          "growth_pct": 0.24,
-          "trend_direction": "creciendo"
+          "commits_2025": 5523,
+          "delta_commits": null,
+          "growth_pct": null,
+          "trend_direction": null
         },
         "summary": {
           "leader": {
             "framework": "Next.js",
             "repo": "vercel/next.js",
             "ranking": 1,
-            "commits_2025": 4989,
-            "delta_commits": 12,
-            "growth_pct": 0.24,
-            "trend_direction": "creciendo"
+            "commits_2025": 5523,
+            "delta_commits": null,
+            "growth_pct": null,
+            "trend_direction": null
           },
           "runner_up": {
             "framework": "Angular",
             "repo": "angular/angular",
             "ranking": 2,
-            "commits_2025": 4044,
-            "delta_commits": 93,
-            "growth_pct": 2.35,
-            "trend_direction": "creciendo"
+            "commits_2025": 3992,
+            "delta_commits": null,
+            "growth_pct": null,
+            "trend_direction": null
           },
-          "leader_share_pct": 45.89,
-          "leader_gap_commits": 945,
-          "highest_growth": {
-            "framework": "Angular",
-            "repo": "angular/angular",
-            "ranking": 2,
-            "commits_2025": 4044,
-            "delta_commits": 93,
-            "growth_pct": 2.35,
-            "trend_direction": "creciendo"
-          },
-          "largest_drop": {
-            "framework": "Svelte",
-            "repo": "sveltejs/svelte",
-            "ranking": 3,
-            "commits_2025": 781,
-            "delta_commits": -23,
-            "growth_pct": -2.86,
-            "trend_direction": "cayendo"
-          },
-          "total_commits": 10872,
+          "leader_share_pct": 47.25,
+          "leader_gap_commits": 1531,
+          "highest_growth": null,
+          "largest_drop": null,
+          "total_commits": 11690,
           "leader_framework": "Next.js",
-          "leader_commits": 4989,
-          "max_growth_framework": "Angular",
-          "max_growth_delta": 93,
-          "max_drop_framework": "Svelte",
-          "max_drop_delta": -23,
+          "leader_commits": 5523,
+          "max_growth_framework": null,
+          "max_growth_delta": null,
+          "max_drop_framework": null,
+          "max_drop_delta": null,
           "missing_metrics_frameworks": 0
         }
       },
@@ -95,70 +79,70 @@
         "signal": "positive_outlier_repo",
         "source": "github_correlacion_history.summary.positive_outlier_repo",
         "payload": {
-          "repo_name": "openclaw/openclaw",
-          "stars": 393128,
-          "contributors": 3690,
+          "repo_name": "pingdotgg/t3code",
+          "stars": 112340,
+          "contributors": 1929,
           "language": "TypeScript",
-          "engagement_ratio": 0.009386,
-          "contributors_per_1k_stars": 9.386,
-          "outlier_score": 7.492858,
+          "engagement_ratio": 0.017171,
+          "contributors_per_1k_stars": 17.171,
+          "outlier_score": 4.555172,
           "trend_bucket": "above_trend"
         },
         "summary": {
-          "correlation_value": 0.4153,
+          "correlation_value": 0.1085,
           "top_stars_repo": {
-            "repo_name": "openclaw/openclaw",
-            "stars": 393128,
-            "contributors": 3690,
+            "repo_name": "morluto/rea",
+            "stars": 510874,
+            "contributors": 592,
             "language": "TypeScript",
-            "engagement_ratio": 0.009386,
-            "contributors_per_1k_stars": 9.386,
-            "outlier_score": 7.492858,
-            "trend_bucket": "above_trend"
+            "engagement_ratio": 0.001159,
+            "contributors_per_1k_stars": 1.159,
+            "outlier_score": 0.282166,
+            "trend_bucket": "near_trend"
           },
           "top_contributors_repo": {
-            "repo_name": "openclaw/openclaw",
-            "stars": 393128,
-            "contributors": 3690,
+            "repo_name": "pingdotgg/t3code",
+            "stars": 112340,
+            "contributors": 1929,
             "language": "TypeScript",
-            "engagement_ratio": 0.009386,
-            "contributors_per_1k_stars": 9.386,
-            "outlier_score": 7.492858,
+            "engagement_ratio": 0.017171,
+            "contributors_per_1k_stars": 17.171,
+            "outlier_score": 4.555172,
             "trend_bucket": "above_trend"
           },
           "top_engagement_repo": {
             "repo_name": "can1357/oh-my-pi",
-            "stars": 36682,
-            "contributors": 966,
+            "stars": 41993,
+            "contributors": 1343,
             "language": "TypeScript",
-            "engagement_ratio": 0.026334,
-            "contributors_per_1k_stars": 26.334,
-            "outlier_score": 2.394039,
+            "engagement_ratio": 0.031982,
+            "contributors_per_1k_stars": 31.982,
+            "outlier_score": 3.049647,
             "trend_bucket": "above_trend"
           },
           "positive_outlier_repo": {
-            "repo_name": "openclaw/openclaw",
-            "stars": 393128,
-            "contributors": 3690,
+            "repo_name": "pingdotgg/t3code",
+            "stars": 112340,
+            "contributors": 1929,
             "language": "TypeScript",
-            "engagement_ratio": 0.009386,
-            "contributors_per_1k_stars": 9.386,
-            "outlier_score": 7.492858,
+            "engagement_ratio": 0.017171,
+            "contributors_per_1k_stars": 17.171,
+            "outlier_score": 4.555172,
             "trend_bucket": "above_trend"
           },
           "negative_outlier_repo": {
             "repo_name": "mattpocock/skills",
-            "stars": 303805,
-            "contributors": 8,
+            "stars": 357538,
+            "contributors": 11,
             "language": "Shell",
-            "engagement_ratio": 2.6e-05,
-            "contributors_per_1k_stars": 0.026,
-            "outlier_score": -2.056926,
+            "engagement_ratio": 3.1e-05,
+            "contributors_per_1k_stars": 0.031,
+            "outlier_score": -1.085206,
             "trend_bucket": "below_trend"
           },
           "item_count": 100,
-          "latest_snapshot_date": "2026-10-26",
-          "previous_snapshot_date": "2026-10-19"
+          "latest_snapshot_date": "2026-12-26",
+          "previous_snapshot_date": null
         }
       }
     },
@@ -166,135 +150,20 @@
       "graph_1": {
         "signal": "positive_leader",
         "source": "reddit_sentimiento_public.summary.positive_leader",
-        "payload": {
-          "framework": "Django",
-          "total_menciones": 14,
-          "positivos": 14,
-          "neutros": 0,
-          "negativos": 0,
-          "porcentaje_positivo": 100.0,
-          "porcentaje_neutro": 0.0,
-          "porcentaje_negativo": 0.0
-        },
-        "summary": {
-          "positive_leader": {
-            "framework": "Django",
-            "total_menciones": 14,
-            "positivos": 14,
-            "neutros": 0,
-            "negativos": 0,
-            "porcentaje_positivo": 100.0,
-            "porcentaje_neutro": 0.0,
-            "porcentaje_negativo": 0.0
-          },
-          "largest_sample": {
-            "framework": "Express",
-            "total_menciones": 176,
-            "positivos": 124,
-            "neutros": 26,
-            "negativos": 26,
-            "porcentaje_positivo": 70.45,
-            "porcentaje_neutro": 14.77,
-            "porcentaje_negativo": 14.77
-          },
-          "negative_leader": {
-            "framework": "Laravel",
-            "total_menciones": 44,
-            "positivos": 35,
-            "neutros": 0,
-            "negativos": 9,
-            "porcentaje_positivo": 79.55,
-            "porcentaje_neutro": 0.0,
-            "porcentaje_negativo": 20.45
-          },
-          "framework_count": 5,
-          "total_menciones": 283
-        }
+        "payload": null,
+        "summary": {}
       },
       "graph_2": {
         "signal": "leader_topic",
         "source": "reddit_temas_history.summary.leader_topic",
-        "payload": {
-          "tema": "IA/Machine Learning",
-          "menciones": 605,
-          "menciones_previas": 595,
-          "delta_menciones": 10,
-          "growth_pct": 1.68,
-          "trend_direction": "creciendo"
-        },
-        "summary": {
-          "leader_topic": {
-            "tema": "IA/Machine Learning",
-            "menciones": 605,
-            "menciones_previas": 595,
-            "delta_menciones": 10,
-            "growth_pct": 1.68,
-            "trend_direction": "creciendo"
-          },
-          "highest_growth_topic": {
-            "tema": "Seguridad",
-            "menciones": 154,
-            "menciones_previas": 131,
-            "delta_menciones": 23,
-            "growth_pct": 17.56,
-            "trend_direction": "creciendo"
-          },
-          "largest_drop_topic": {
-            "tema": "DevOps",
-            "menciones": 223,
-            "menciones_previas": 227,
-            "delta_menciones": -4,
-            "growth_pct": -1.76,
-            "trend_direction": "cayendo"
-          },
-          "total_menciones": 2311,
-          "topic_count": 10
-        }
+        "payload": null,
+        "summary": {}
       },
       "graph_3": {
         "signal": "closest_alignment",
         "source": "reddit_interseccion_history.summary.closest_alignment",
-        "payload": {
-          "tecnologia": "Python",
-          "tipo": "Lenguaje",
-          "ranking_github": 1,
-          "ranking_reddit": 2,
-          "brecha_abs": 1,
-          "promedio_rank": 1.5,
-          "direccion": "github_favorece",
-          "delta_gap": 0,
-          "trend_direction": "estable"
-        },
-        "summary": {
-          "consenso_count": 0,
-          "divergente_count": 3,
-          "comparable_count": 3,
-          "coverage_pct": 30.0,
-          "closest_alignment": {
-            "tecnologia": "Python",
-            "tipo": "Lenguaje",
-            "ranking_github": 1,
-            "ranking_reddit": 2,
-            "brecha_abs": 1,
-            "promedio_rank": 1.5,
-            "direccion": "github_favorece",
-            "delta_gap": 0,
-            "trend_direction": "estable"
-          },
-          "largest_gap_item": {
-            "tecnologia": "JavaScript",
-            "tipo": "Lenguaje",
-            "ranking_github": 4,
-            "ranking_reddit": 10,
-            "brecha_abs": 6,
-            "promedio_rank": 7.0,
-            "direccion": "github_favorece",
-            "delta_gap": 0,
-            "trend_direction": "estable"
-          },
-          "max_brecha_tecnologia": "JavaScript",
-          "max_brecha_abs": 6
-        }
+        "payload": null,
+        "summary": {}
       }
     },
     "stackoverflow": {
@@ -303,34 +172,26 @@
         "source": "so_volumen_history.summary.leader",
         "payload": {
           "lenguaje": "python",
-          "preguntas": 3552,
-          "preguntas_prev": 3677,
-          "delta_preguntas": -125,
-          "growth_pct": -3.4,
-          "trend_direction": "cayendo",
-          "share_pct": 30.16
+          "preguntas": 2606,
+          "preguntas_prev": 0,
+          "delta_preguntas": 2606,
+          "growth_pct": 0.0,
+          "trend_direction": "creciendo",
+          "share_pct": 30.69
         },
         "summary": {
           "leader": {
             "lenguaje": "python",
-            "preguntas": 3552,
-            "preguntas_prev": 3677,
-            "delta_preguntas": -125,
-            "growth_pct": -3.4,
-            "trend_direction": "cayendo",
-            "share_pct": 30.16
+            "preguntas": 2606,
+            "preguntas_prev": 0,
+            "delta_preguntas": 2606,
+            "growth_pct": 0.0,
+            "trend_direction": "creciendo",
+            "share_pct": 30.69
           },
           "highest_growth": null,
-          "largest_drop": {
-            "lenguaje": "python",
-            "preguntas": 3552,
-            "preguntas_prev": 3677,
-            "delta_preguntas": -125,
-            "growth_pct": -3.4,
-            "trend_direction": "cayendo",
-            "share_pct": 30.16
-          },
-          "total_questions": 11779
+          "largest_drop": null,
+          "total_questions": 8492
         }
       },
       "graph_2": {
@@ -338,92 +199,64 @@
         "source": "so_aceptacion_history.summary.confidence_leader",
         "payload": {
           "tecnologia": "angular",
-          "total_preguntas": 420,
-          "respuestas_aceptadas": 118,
-          "tasa_aceptacion_pct": 28.1,
-          "total_preguntas_prev": 443,
-          "respuestas_aceptadas_prev": 125,
-          "tasa_aceptacion_prev_pct": 28.22,
-          "delta_tasa_pct": -0.12,
-          "delta_preguntas": -23,
-          "sample_bucket": "media",
-          "confidence_score": 0.240101,
+          "total_preguntas": 273,
+          "respuestas_aceptadas": 86,
+          "tasa_aceptacion_pct": 31.5,
+          "total_preguntas_prev": 0,
+          "respuestas_aceptadas_prev": 0,
+          "tasa_aceptacion_prev_pct": 0.0,
+          "delta_tasa_pct": 31.5,
+          "delta_preguntas": 273,
+          "sample_bucket": "baja",
+          "confidence_score": 0.262805,
           "raw_rank": 2,
           "confidence_rank": 1
         },
         "summary": {
           "raw_leader": {
             "tecnologia": "svelte",
-            "total_preguntas": 38,
-            "respuestas_aceptadas": 12,
-            "tasa_aceptacion_pct": 31.58,
-            "total_preguntas_prev": 40,
-            "respuestas_aceptadas_prev": 12,
-            "tasa_aceptacion_prev_pct": 30.0,
-            "delta_tasa_pct": 1.58,
-            "delta_preguntas": -2,
+            "total_preguntas": 21,
+            "respuestas_aceptadas": 7,
+            "tasa_aceptacion_pct": 33.33,
+            "total_preguntas_prev": 0,
+            "respuestas_aceptadas_prev": 0,
+            "tasa_aceptacion_prev_pct": 0.0,
+            "delta_tasa_pct": 33.33,
+            "delta_preguntas": 21,
             "sample_bucket": "baja",
-            "confidence_score": 0.190844,
+            "confidence_score": 0.171945,
             "raw_rank": 1,
             "confidence_rank": 3
           },
           "confidence_leader": {
             "tecnologia": "angular",
-            "total_preguntas": 420,
-            "respuestas_aceptadas": 118,
-            "tasa_aceptacion_pct": 28.1,
-            "total_preguntas_prev": 443,
-            "respuestas_aceptadas_prev": 125,
-            "tasa_aceptacion_prev_pct": 28.22,
-            "delta_tasa_pct": -0.12,
-            "delta_preguntas": -23,
-            "sample_bucket": "media",
-            "confidence_score": 0.240101,
+            "total_preguntas": 273,
+            "respuestas_aceptadas": 86,
+            "tasa_aceptacion_pct": 31.5,
+            "total_preguntas_prev": 0,
+            "respuestas_aceptadas_prev": 0,
+            "tasa_aceptacion_prev_pct": 0.0,
+            "delta_tasa_pct": 31.5,
+            "delta_preguntas": 273,
+            "sample_bucket": "baja",
+            "confidence_score": 0.262805,
             "raw_rank": 2,
             "confidence_rank": 1
           },
-          "highest_improvement": {
-            "tecnologia": "svelte",
-            "total_preguntas": 38,
-            "respuestas_aceptadas": 12,
-            "tasa_aceptacion_pct": 31.58,
-            "total_preguntas_prev": 40,
-            "respuestas_aceptadas_prev": 12,
-            "tasa_aceptacion_prev_pct": 30.0,
-            "delta_tasa_pct": 1.58,
-            "delta_preguntas": -2,
-            "sample_bucket": "baja",
-            "confidence_score": 0.190844,
-            "raw_rank": 1,
-            "confidence_rank": 3
-          },
-          "largest_drop": {
-            "tecnologia": "next.js",
-            "total_preguntas": 277,
-            "respuestas_aceptadas": 46,
-            "tasa_aceptacion_pct": 16.61,
-            "total_preguntas_prev": 290,
-            "respuestas_aceptadas_prev": 50,
-            "tasa_aceptacion_prev_pct": 17.24,
-            "delta_tasa_pct": -0.63,
-            "delta_preguntas": -13,
-            "sample_bucket": "baja",
-            "confidence_score": 0.12687,
-            "raw_rank": 5,
-            "confidence_rank": 5
-          },
+          "highest_improvement": null,
+          "largest_drop": null,
           "largest_sample": {
             "tecnologia": "angular",
-            "total_preguntas": 420,
-            "respuestas_aceptadas": 118,
-            "tasa_aceptacion_pct": 28.1,
-            "total_preguntas_prev": 443,
-            "respuestas_aceptadas_prev": 125,
-            "tasa_aceptacion_prev_pct": 28.22,
-            "delta_tasa_pct": -0.12,
-            "delta_preguntas": -23,
-            "sample_bucket": "media",
-            "confidence_score": 0.240101,
+            "total_preguntas": 273,
+            "respuestas_aceptadas": 86,
+            "tasa_aceptacion_pct": 31.5,
+            "total_preguntas_prev": 0,
+            "respuestas_aceptadas_prev": 0,
+            "tasa_aceptacion_prev_pct": 0.0,
+            "delta_tasa_pct": 31.5,
+            "delta_preguntas": 273,
+            "sample_bucket": "baja",
+            "confidence_score": 0.262805,
             "raw_rank": 2,
             "confidence_rank": 1
           }
@@ -434,58 +267,68 @@
         "source": "so_tendencias_history.summary.largest_relative_drop",
         "payload": {
           "tecnologia": "TypeScript",
-          "start_value": 126,
-          "end_value": 13,
-          "abs_delta": -113,
-          "pct_delta": -89.68,
-          "retention_pct": 10.32,
-          "peak_month": "2025-10",
-          "peak_value": 126,
+          "start_value": 93,
+          "end_value": 6,
+          "abs_delta": -87,
+          "pct_delta": -93.55,
+          "retention_pct": 6.45,
+          "has_comparison": true,
+          "has_relative_comparison": true,
+          "peak_month": "2025-12",
+          "peak_value": 93,
           "latest_rank": 3
         },
         "summary": {
           "current_leader": {
             "tecnologia": "Python",
-            "start_value": 636,
-            "end_value": 114,
-            "abs_delta": -522,
-            "pct_delta": -82.08,
-            "retention_pct": 17.92,
-            "peak_month": "2025-10",
-            "peak_value": 636,
+            "start_value": 483,
+            "end_value": 139,
+            "abs_delta": -344,
+            "pct_delta": -71.22,
+            "retention_pct": 28.78,
+            "has_comparison": true,
+            "has_relative_comparison": true,
+            "peak_month": "2025-12",
+            "peak_value": 483,
             "latest_rank": 1
           },
           "best_retention": {
-            "tecnologia": "JavaScript",
-            "start_value": 259,
-            "end_value": 54,
-            "abs_delta": -205,
-            "pct_delta": -79.15,
-            "retention_pct": 20.85,
-            "peak_month": "2025-11",
-            "peak_value": 270,
-            "latest_rank": 2
+            "tecnologia": "Python",
+            "start_value": 483,
+            "end_value": 139,
+            "abs_delta": -344,
+            "pct_delta": -71.22,
+            "retention_pct": 28.78,
+            "has_comparison": true,
+            "has_relative_comparison": true,
+            "peak_month": "2025-12",
+            "peak_value": 483,
+            "latest_rank": 1
           },
           "largest_relative_drop": {
             "tecnologia": "TypeScript",
-            "start_value": 126,
-            "end_value": 13,
-            "abs_delta": -113,
-            "pct_delta": -89.68,
-            "retention_pct": 10.32,
-            "peak_month": "2025-10",
-            "peak_value": 126,
+            "start_value": 93,
+            "end_value": 6,
+            "abs_delta": -87,
+            "pct_delta": -93.55,
+            "retention_pct": 6.45,
+            "has_comparison": true,
+            "has_relative_comparison": true,
+            "peak_month": "2025-12",
+            "peak_value": 93,
             "latest_rank": 3
           },
           "largest_absolute_drop": {
             "tecnologia": "Python",
-            "start_value": 636,
-            "end_value": 114,
-            "abs_delta": -522,
-            "pct_delta": -82.08,
-            "retention_pct": 17.92,
-            "peak_month": "2025-10",
-            "peak_value": 636,
+            "start_value": 483,
+            "end_value": 139,
+            "abs_delta": -344,
+            "pct_delta": -71.22,
+            "retention_pct": 28.78,
+            "has_comparison": true,
+            "has_relative_comparison": true,
+            "peak_month": "2025-12",
+            "peak_value": 483,
             "latest_rank": 1
           }
         }
@@ -494,38 +337,21 @@
   },
   "highlights": [
     {
-      "dashboard": "reddit",
-      "graph": 2,
-      "signal": "leader_topic",
-      "source": "reddit_temas_history.summary.leader_topic",
-      "entity": "IA/Machine Learning",
-      "entity_key": "iamachinelearning",
-      "score": 635.0,
-      "payload": {
-        "tema": "IA/Machine Learning",
-        "menciones": 605,
-        "menciones_previas": 595,
-        "delta_menciones": 10,
-        "growth_pct": 1.68,
-        "trend_direction": "creciendo"
-      }
-    },
-    {
       "dashboard": "github",
       "graph": 2,
       "signal": "leader",
       "source": "github_frameworks_history.summary.leader",
       "entity": "Next.js",
       "entity_key": "nextjs",
-      "score": 280.7,
+      "score": 320.78,
       "payload": {
         "framework": "Next.js",
         "repo": "vercel/next.js",
         "ranking": 1,
-        "commits_2025": 4989,
-        "delta_commits": 12,
-        "growth_pct": 0.24,
-        "trend_direction": "creciendo"
+        "commits_2025": 5523,
+        "delta_commits": null,
+        "growth_pct": null,
+        "trend_direction": null
       }
     },
     {
@@ -535,11 +361,33 @@
       "source": "github_lenguajes_public.summary.leader",
       "entity": "Python",
       "entity_key": "python",
-      "score": 219.9,
+      "score": 212.28,
       "payload": {
         "lenguaje": "Python",
-        "repos_count": 867,
-        "share_pct": 30.95
+        "repos_count": 820,
+        "share_pct": 28.97
+      }
+    },
+    {
+      "dashboard": "stackoverflow",
+      "graph": 3,
+      "signal": "largest_relative_drop",
+      "source": "so_tendencias_history.summary.largest_relative_drop",
+      "entity": "TypeScript",
+      "entity_key": "typescript",
+      "score": 93.55,
+      "payload": {
+        "tecnologia": "TypeScript",
+        "start_value": 93,
+        "end_value": 6,
+        "abs_delta": -87,
+        "pct_delta": -93.55,
+        "retention_pct": 6.45,
+        "has_comparison": true,
+        "has_relative_comparison": true,
+        "peak_month": "2025-12",
+        "peak_value": 93,
+        "latest_rank": 3
       }
     }
   ]

@@ -1,0 +1,66 @@
+framework,repo,month,commits
+Angular,angular/angular,2025-12,112
+Angular,angular/angular,2026-01,355
+Angular,angular/angular,2026-02,298
+Angular,angular/angular,2026-03,347
+Angular,angular/angular,2026-04,297
+Angular,angular/angular,2026-05,308
+Angular,angular/angular,2026-06,301
+Angular,angular/angular,2026-07,235
+Angular,angular/angular,2026-08,240
+Angular,angular/angular,2026-09,373
+Angular,angular/angular,2026-10,509
+Angular,angular/angular,2026-11,311
+Angular,angular/angular,2026-12,284
+Next.js,vercel/next.js,2025-12,14
+Next.js,vercel/next.js,2026-01,438
+Next.js,vercel/next.js,2026-02,435
+Next.js,vercel/next.js,2026-03,452
+Next.js,vercel/next.js,2026-04,420
+Next.js,vercel/next.js,2026-05,281
+Next.js,vercel/next.js,2026-06,403
+Next.js,vercel/next.js,2026-07,454
+Next.js,vercel/next.js,2026-08,490
+Next.js,vercel/next.js,2026-09,478
+Next.js,vercel/next.js,2026-10,584
+Next.js,vercel/next.js,2026-11,558
+Next.js,vercel/next.js,2026-12,516
+React,react/react,2025-12,0
+React,react/react,2026-01,65
+React,react/react,2026-02,87
+React,react/react,2026-03,41
+React,react/react,2026-04,30
+React,react/react,2026-05,22
+React,react/react,2026-06,51
+React,react/react,2026-07,69
+React,react/react,2026-08,45
+React,react/react,2026-09,48
+React,react/react,2026-10,48
+React,react/react,2026-11,65
+React,react/react,2026-12,65
+Svelte,sveltejs/svelte,2025-12,2
+Svelte,sveltejs/svelte,2026-01,96
+Svelte,sveltejs/svelte,2026-02,129
+Svelte,sveltejs/svelte,2026-03,82
+Svelte,sveltejs/svelte,2026-04,49
+Svelte,sveltejs/svelte,2026-05,83
+Svelte,sveltejs/svelte,2026-06,24
+Svelte,sveltejs/svelte,2026-07,27
+Svelte,sveltejs/svelte,2026-08,102
+Svelte,sveltejs/svelte,2026-09,32
+Svelte,sveltejs/svelte,2026-10,40
+Svelte,sveltejs/svelte,2026-11,97
+Svelte,sveltejs/svelte,2026-12,248
+Vue 3,vuejs/core,2025-12,1
+Vue 3,vuejs/core,2026-01,28
+Vue 3,vuejs/core,2026-02,37
+Vue 3,vuejs/core,2026-03,45
+Vue 3,vuejs/core,2026-04,32
+Vue 3,vuejs/core,2026-05,39
+Vue 3,vuejs/core,2026-06,45
+Vue 3,vuejs/core,2026-07,25
+Vue 3,vuejs/core,2026-08,42
+Vue 3,vuejs/core,2026-09,29
+Vue 3,vuejs/core,2026-10,39
+Vue 3,vuejs/core,2026-11,75
+Vue 3,vuejs/core,2026-12,91

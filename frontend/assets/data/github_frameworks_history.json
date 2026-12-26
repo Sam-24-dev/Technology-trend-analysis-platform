@@ -1,144 +1,144 @@
 {
-  "generated_at_utc": "2026-10-26T15:30:23Z",
+  "generated_at_utc": "2026-12-26T02:31:13.185940Z",
   "dataset": "github_commits_frameworks",
   "scope_label": "repos oficiales frontend",
-  "source_mode": "history",
-  "snapshot_count": 2,
-  "snapshot_date": "2026-10-26",
-  "latest_snapshot_date": "2026-10-26",
-  "previous_snapshot_date": "2026-10-19",
+  "source_mode": "latest",
+  "snapshot_count": 1,
+  "snapshot_date": "2026-12-26",
+  "latest_snapshot_date": "2026-12-26",
+  "previous_snapshot_date": null,
   "item_count": 5,
-  "has_historical_comparison": true,
+  "has_historical_comparison": false,
   "latest_frameworks": [
     {
       "framework": "Next.js",
       "repo": "vercel/next.js",
       "ranking": 1,
-      "commits_2025": 4989,
-      "active_contributors": 254,
-      "merged_prs": 4725,
-      "closed_issues": 3007,
-      "releases_count": 556,
-      "commits_prev": 4977,
-      "delta_commits": 12,
-      "growth_pct": 0.24,
-      "trend_direction": "creciendo",
-      "active_contributors_prev": 255,
-      "delta_active_contributors": -1,
-      "growth_active_contributors_pct": -0.39,
-      "merged_prs_prev": 4700,
-      "delta_merged_prs": 25,
-      "growth_merged_prs_pct": 0.53,
-      "closed_issues_prev": 3127,
-      "delta_closed_issues": -120,
-      "growth_closed_issues_pct": -3.84,
-      "releases_count_prev": 556,
-      "delta_releases_count": 0,
-      "growth_releases_count_pct": 0.0
+      "commits_2025": 5523,
+      "active_contributors": 246,
+      "merged_prs": 5334,
+      "closed_issues": 7763,
+      "releases_count": 557,
+      "commits_prev": null,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null,
+      "active_contributors_prev": null,
+      "delta_active_contributors": null,
+      "growth_active_contributors_pct": null,
+      "merged_prs_prev": null,
+      "delta_merged_prs": null,
+      "growth_merged_prs_pct": null,
+      "closed_issues_prev": null,
+      "delta_closed_issues": null,
+      "growth_closed_issues_pct": null,
+      "releases_count_prev": null,
+      "delta_releases_count": null,
+      "growth_releases_count_pct": null
     },
     {
       "framework": "Angular",
       "repo": "angular/angular",
       "ranking": 2,
-      "commits_2025": 4044,
-      "active_contributors": 240,
-      "merged_prs": 4244,
-      "closed_issues": 1357,
-      "releases_count": 168,
-      "commits_prev": 3951,
-      "delta_commits": 93,
-      "growth_pct": 2.35,
-      "trend_direction": "creciendo",
-      "active_contributors_prev": 237,
-      "delta_active_contributors": 3,
-      "growth_active_contributors_pct": 1.27,
-      "merged_prs_prev": 4113,
-      "delta_merged_prs": 131,
-      "growth_merged_prs_pct": 3.19,
-      "closed_issues_prev": 1374,
-      "delta_closed_issues": -17,
-      "growth_closed_issues_pct": -1.24,
-      "releases_count_prev": 170,
-      "delta_releases_count": -2,
-      "growth_releases_count_pct": -1.18
+      "commits_2025": 3992,
+      "active_contributors": 239,
+      "merged_prs": 4038,
+      "closed_issues": 5233,
+      "releases_count": 159,
+      "commits_prev": null,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null,
+      "active_contributors_prev": null,
+      "delta_active_contributors": null,
+      "growth_active_contributors_pct": null,
+      "merged_prs_prev": null,
+      "delta_merged_prs": null,
+      "growth_merged_prs_pct": null,
+      "closed_issues_prev": null,
+      "delta_closed_issues": null,
+      "growth_closed_issues_pct": null,
+      "releases_count_prev": null,
+      "delta_releases_count": null,
+      "growth_releases_count_pct": null
     },
     {
       "framework": "Svelte",
       "repo": "sveltejs/svelte",
       "ranking": 3,
-      "commits_2025": 781,
-      "active_contributors": 143,
-      "merged_prs": 790,
-      "closed_issues": 506,
-      "releases_count": 98,
-      "commits_prev": 804,
-      "delta_commits": -23,
-      "growth_pct": -2.86,
-      "trend_direction": "cayendo",
-      "active_contributors_prev": 142,
-      "delta_active_contributors": 1,
-      "growth_active_contributors_pct": 0.7,
-      "merged_prs_prev": 808,
-      "delta_merged_prs": -18,
-      "growth_merged_prs_pct": -2.23,
-      "closed_issues_prev": 532,
-      "delta_closed_issues": -26,
-      "growth_closed_issues_pct": -4.89,
-      "releases_count_prev": 104,
-      "delta_releases_count": -6,
-      "growth_releases_count_pct": -5.77
+      "commits_2025": 1011,
+      "active_contributors": 208,
+      "merged_prs": 1105,
+      "closed_issues": 1550,
+      "releases_count": 78,
+      "commits_prev": null,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null,
+      "active_contributors_prev": null,
+      "delta_active_contributors": null,
+      "growth_active_contributors_pct": null,
+      "merged_prs_prev": null,
+      "delta_merged_prs": null,
+      "growth_merged_prs_pct": null,
+      "closed_issues_prev": null,
+      "delta_closed_issues": null,
+      "growth_closed_issues_pct": null,
+      "releases_count_prev": null,
+      "delta_releases_count": null,
+      "growth_releases_count_pct": null
     },
     {
       "framework": "React",
       "repo": "react/react",
       "ranking": 4,
-      "commits_2025": 629,
+      "commits_2025": 636,
       "active_contributors": 101,
-      "merged_prs": 670,
-      "closed_issues": 565,
-      "releases_count": 31,
-      "commits_prev": 647,
-      "delta_commits": -18,
-      "growth_pct": -2.78,
-      "trend_direction": "cayendo",
-      "active_contributors_prev": 102,
-      "delta_active_contributors": -1,
-      "growth_active_contributors_pct": -0.98,
-      "merged_prs_prev": 688,
-      "delta_merged_prs": -18,
-      "growth_merged_prs_pct": -2.62,
-      "closed_issues_prev": 557,
-      "delta_closed_issues": 8,
-      "growth_closed_issues_pct": 1.44,
-      "releases_count_prev": 31,
-      "delta_releases_count": 0,
-      "growth_releases_count_pct": 0.0
+      "merged_prs": 677,
+      "closed_issues": 1728,
+      "releases_count": 22,
+      "commits_prev": null,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null,
+      "active_contributors_prev": null,
+      "delta_active_contributors": null,
+      "growth_active_contributors_pct": null,
+      "merged_prs_prev": null,
+      "delta_merged_prs": null,
+      "growth_merged_prs_pct": null,
+      "closed_issues_prev": null,
+      "delta_closed_issues": null,
+      "growth_closed_issues_pct": null,
+      "releases_count_prev": null,
+      "delta_releases_count": null,
+      "growth_releases_count_pct": null
     },
     {
       "framework": "Vue 3",
       "repo": "vuejs/core",
       "ranking": 5,
-      "commits_2025": 429,
-      "active_contributors": 110,
-      "merged_prs": 1131,
-      "closed_issues": 439,
-      "releases_count": 56,
-      "commits_prev": 425,
-      "delta_commits": 4,
-      "growth_pct": 0.94,
-      "trend_direction": "creciendo",
-      "active_contributors_prev": 108,
-      "delta_active_contributors": 2,
-      "growth_active_contributors_pct": 1.85,
-      "merged_prs_prev": 1111,
-      "delta_merged_prs": 20,
-      "growth_merged_prs_pct": 1.8,
-      "closed_issues_prev": 443,
-      "delta_closed_issues": -4,
-      "growth_closed_issues_pct": -0.9,
-      "releases_count_prev": 55,
-      "delta_releases_count": 1,
-      "growth_releases_count_pct": 1.82
+      "commits_2025": 528,
+      "active_contributors": 127,
+      "merged_prs": 1435,
+      "closed_issues": 1774,
+      "releases_count": 58,
+      "commits_prev": null,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null,
+      "active_contributors_prev": null,
+      "delta_active_contributors": null,
+      "growth_active_contributors_pct": null,
+      "merged_prs_prev": null,
+      "delta_merged_prs": null,
+      "growth_merged_prs_pct": null,
+      "closed_issues_prev": null,
+      "delta_closed_issues": null,
+      "growth_closed_issues_pct": null,
+      "releases_count_prev": null,
+      "delta_releases_count": null,
+      "growth_releases_count_pct": null
     }
   ],
   "summary": {
@@ -146,54 +146,38 @@
       "framework": "Next.js",
       "repo": "vercel/next.js",
       "ranking": 1,
-      "commits_2025": 4989,
-      "delta_commits": 12,
-      "growth_pct": 0.24,
-      "trend_direction": "creciendo"
+      "commits_2025": 5523,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null
     },
     "runner_up": {
       "framework": "Angular",
       "repo": "angular/angular",
       "ranking": 2,
-      "commits_2025": 4044,
-      "delta_commits": 93,
-      "growth_pct": 2.35,
-      "trend_direction": "creciendo"
+      "commits_2025": 3992,
+      "delta_commits": null,
+      "growth_pct": null,
+      "trend_direction": null
     },
-    "leader_share_pct": 45.89,
-    "leader_gap_commits": 945,
-    "highest_growth": {
-      "framework": "Angular",
-      "repo": "angular/angular",
-      "ranking": 2,
-      "commits_2025": 4044,
-      "delta_commits": 93,
-      "growth_pct": 2.35,
-      "trend_direction": "creciendo"
-    },
-    "largest_drop": {
-      "framework": "Svelte",
-      "repo": "sveltejs/svelte",
-      "ranking": 3,
-      "commits_2025": 781,
-      "delta_commits": -23,
-      "growth_pct": -2.86,
-      "trend_direction": "cayendo"
-    },
-    "total_commits": 10872,
+    "leader_share_pct": 47.25,
+    "leader_gap_commits": 1531,
+    "highest_growth": null,
+    "largest_drop": null,
+    "total_commits": 11690,
     "leader_framework": "Next.js",
-    "leader_commits": 4989,
-    "max_growth_framework": "Angular",
-    "max_growth_delta": 93,
-    "max_drop_framework": "Svelte",
-    "max_drop_delta": -23,
+    "leader_commits": 5523,
+    "max_growth_framework": null,
+    "max_growth_delta": null,
+    "max_drop_framework": null,
+    "max_drop_delta": null,
     "missing_metrics_frameworks": 0
   },
   "snapshots": [
     {
-      "date": "2026-10-19",
-      "path": "datos/history/github_commits/year=2026/month=10/day=19/github_commits_frameworks.csv",
-      "source_type": "history",
+      "date": "2026-12-26",
+      "path": "datos/latest/github_commits_frameworks.csv",
+      "source_type": "latest",
       "row_count": 5,
       "framework_count": 5,
       "items": [
@@ -201,11 +185,11 @@
           "framework": "Next.js",
           "repo": "vercel/next.js",
           "ranking": 1,
-          "commits_2025": 4977,
-          "active_contributors": 255,
-          "merged_prs": 4700,
-          "closed_issues": 3127,
-          "releases_count": 556,
+          "commits_2025": 5523,
+          "active_contributors": 246,
+          "merged_prs": 5334,
+          "closed_issues": 7763,
+          "releases_count": 557,
           "commits_prev": null,
           "delta_commits": null,
           "growth_pct": null,
@@ -215,11 +199,11 @@
           "framework": "Angular",
           "repo": "angular/angular",
           "ranking": 2,
-          "commits_2025": 3951,
-          "active_contributors": 237,
-          "merged_prs": 4113,
-          "closed_issues": 1374,
-          "releases_count": 170,
+          "commits_2025": 3992,
+          "active_contributors": 239,
+          "merged_prs": 4038,
+          "closed_issues": 5233,
+          "releases_count": 159,
           "commits_prev": null,
           "delta_commits": null,
           "growth_pct": null,
@@ -229,11 +213,11 @@
           "framework": "Svelte",
           "repo": "sveltejs/svelte",
           "ranking": 3,
-          "commits_2025": 804,
-          "active_contributors": 142,
-          "merged_prs": 808,
-          "closed_issues": 532,
-          "releases_count": 104,
+          "commits_2025": 1011,
+          "active_contributors": 208,
+          "merged_prs": 1105,
+          "closed_issues": 1550,
+          "releases_count": 78,
           "commits_prev": null,
           "delta_commits": null,
           "growth_pct": null,
@@ -243,90 +227,11 @@
           "framework": "React",
           "repo": "react/react",
           "ranking": 4,
-          "commits_2025": 647,
-          "active_contributors": 102,
-          "merged_prs": 688,
-          "closed_issues": 557,
-          "releases_count": 31,
-          "commits_prev": null,
-          "delta_commits": null,
-          "growth_pct": null,
-          "trend_direction": null
-        },
-        {
-          "framework": "Vue 3",
-          "repo": "vuejs/core",
-          "ranking": 5,
-          "commits_2025": 425,
-          "active_contributors": 108,
-          "merged_prs": 1111,
-          "closed_issues": 443,
-          "releases_count": 55,
-          "commits_prev": null,
-          "delta_commits": null,
-          "growth_pct": null,
-          "trend_direction": null
-        }
-      ]
-    },
-    {
-      "date": "2026-10-26",
-      "path": "datos/history/github_commits/year=2026/month=10/day=26/github_commits_frameworks.csv",
-      "source_type": "history",
-      "row_count": 5,
-      "framework_count": 5,
-      "items": [
-        {
-          "framework": "Next.js",
-          "repo": "vercel/next.js",
-          "ranking": 1,
-          "commits_2025": 4989,
-          "active_contributors": 254,
-          "merged_prs": 4725,
-          "closed_issues": 3007,
-          "releases_count": 556,
-          "commits_prev": null,
-          "delta_commits": null,
-          "growth_pct": null,
-          "trend_direction": null
-        },
-        {
-          "framework": "Angular",
-          "repo": "angular/angular",
-          "ranking": 2,
-          "commits_2025": 4044,
-          "active_contributors": 240,
-          "merged_prs": 4244,
-          "closed_issues": 1357,
-          "releases_count": 168,
-          "commits_prev": null,
-          "delta_commits": null,
-          "growth_pct": null,
-          "trend_direction": null
-        },
-        {
-          "framework": "Svelte",
-          "repo": "sveltejs/svelte",
-          "ranking": 3,
-          "commits_2025": 781,
-          "active_contributors": 143,
-          "merged_prs": 790,
-          "closed_issues": 506,
-          "releases_count": 98,
-          "commits_prev": null,
-          "delta_commits": null,
-          "growth_pct": null,
-          "trend_direction": null
-        },
-        {
-          "framework": "React",
-          "repo": "react/react",
-          "ranking": 4,
-          "commits_2025": 629,
+          "commits_2025": 636,
           "active_contributors": 101,
-          "merged_prs": 670,
-          "closed_issues": 565,
-          "releases_count": 31,
+          "merged_prs": 677,
+          "closed_issues": 1728,
+          "releases_count": 22,
           "commits_prev": null,
           "delta_commits": null,
           "growth_pct": null,
@@ -336,11 +241,11 @@
           "framework": "Vue 3",
           "repo": "vuejs/core",
           "ranking": 5,
-          "commits_2025": 429,
-          "active_contributors": 110,
-          "merged_prs": 1131,
-          "closed_issues": 439,
-          "releases_count": 56,
+          "commits_2025": 528,
+          "active_contributors": 127,
+          "merged_prs": 1435,
+          "closed_issues": 1774,
+          "releases_count": 58,
           "commits_prev": null,
           "delta_commits": null,
           "growth_pct": null,
@@ -349,5 +254,291 @@
       ]
     }
   ],
-  "series": []
+  "series": [
+    {
+      "framework": "Angular",
+      "points": [
+        {
+          "month": "2025-12",
+          "commits": 112
+        },
+        {
+          "month": "2026-01",
+          "commits": 355
+        },
+        {
+          "month": "2026-02",
+          "commits": 298
+        },
+        {
+          "month": "2026-03",
+          "commits": 347
+        },
+        {
+          "month": "2026-04",
+          "commits": 297
+        },
+        {
+          "month": "2026-05",
+          "commits": 308
+        },
+        {
+          "month": "2026-06",
+          "commits": 301
+        },
+        {
+          "month": "2026-07",
+          "commits": 235
+        },
+        {
+          "month": "2026-08",
+          "commits": 240
+        },
+        {
+          "month": "2026-09",
+          "commits": 373
+        },
+        {
+          "month": "2026-10",
+          "commits": 509
+        },
+        {
+          "month": "2026-11",
+          "commits": 311
+        },
+        {
+          "month": "2026-12",
+          "commits": 284
+        }
+      ]
+    },
+    {
+      "framework": "Next.js",
+      "points": [
+        {
+          "month": "2025-12",
+          "commits": 14
+        },
+        {
+          "month": "2026-01",
+          "commits": 438
+        },
+        {
+          "month": "2026-02",
+          "commits": 435
+        },
+        {
+          "month": "2026-03",
+          "commits": 452
+        },
+        {
+          "month": "2026-04",
+          "commits": 420
+        },
+        {
+          "month": "2026-05",
+          "commits": 281
+        },
+        {
+          "month": "2026-06",
+          "commits": 403
+        },
+        {
+          "month": "2026-07",
+          "commits": 454
+        },
+        {
+          "month": "2026-08",
+          "commits": 490
+        },
+        {
+          "month": "2026-09",
+          "commits": 478
+        },
+        {
+          "month": "2026-10",
+          "commits": 584
+        },
+        {
+          "month": "2026-11",
+          "commits": 558
+        },
+        {
+          "month": "2026-12",
+          "commits": 516
+        }
+      ]
+    },
+    {
+      "framework": "React",
+      "points": [
+        {
+          "month": "2025-12",
+          "commits": 0
+        },
+        {
+          "month": "2026-01",
+          "commits": 65
+        },
+        {
+          "month": "2026-02",
+          "commits": 87
+        },
+        {
+          "month": "2026-03",
+          "commits": 41
+        },
+        {
+          "month": "2026-04",
+          "commits": 30
+        },
+        {
+          "month": "2026-05",
+          "commits": 22
+        },
+        {
+          "month": "2026-06",
+          "commits": 51
+        },
+        {
+          "month": "2026-07",
+          "commits": 69
+        },
+        {
+          "month": "2026-08",
+          "commits": 45
+        },
+        {
+          "month": "2026-09",
+          "commits": 48
+        },
+        {
+          "month": "2026-10",
+          "commits": 48
+        },
+        {
+          "month": "2026-11",
+          "commits": 65
+        },
+        {
+          "month": "2026-12",
+          "commits": 65
+        }
+      ]
+    },
+    {
+      "framework": "Svelte",
+      "points": [
+        {
+          "month": "2025-12",
+          "commits": 2
+        },
+        {
+          "month": "2026-01",
+          "commits": 96
+        },
+        {
+          "month": "2026-02",
+          "commits": 129
+        },
+        {
+          "month": "2026-03",
+          "commits": 82
+        },
+        {
+          "month": "2026-04",
+          "commits": 49
+        },
+        {
+          "month": "2026-05",
+          "commits": 83
+        },
+        {
+          "month": "2026-06",
+          "commits": 24
+        },
+        {
+          "month": "2026-07",
+          "commits": 27
+        },
+        {
+          "month": "2026-08",
+          "commits": 102
+        },
+        {
+          "month": "2026-09",
+          "commits": 32
+        },
+        {
+          "month": "2026-10",
+          "commits": 40
+        },
+        {
+          "month": "2026-11",
+          "commits": 97
+        },
+        {
+          "month": "2026-12",
+          "commits": 248
+        }
+      ]
+    },
+    {
+      "framework": "Vue 3",
+      "points": [
+        {
+          "month": "2025-12",
+          "commits": 1
+        },
+        {
+          "month": "2026-01",
+          "commits": 28
+        },
+        {
+          "month": "2026-02",
+          "commits": 37
+        },
+        {
+          "month": "2026-03",
+          "commits": 45
+        },
+        {
+          "month": "2026-04",
+          "commits": 32
+        },
+        {
+          "month": "2026-05",
+          "commits": 39
+        },
+        {
+          "month": "2026-06",
+          "commits": 45
+        },
+        {
+          "month": "2026-07",
+          "commits": 25
+        },
+        {
+          "month": "2026-08",
+          "commits": 42
+        },
+        {
+          "month": "2026-09",
+          "commits": 29
+        },
+        {
+          "month": "2026-10",
+          "commits": 39
+        },
+        {
+          "month": "2026-11",
+          "commits": 75
+        },
+        {
+          "month": "2026-12",
+          "commits": 91
+        }
+      ]
+    }
+  ]
 }
