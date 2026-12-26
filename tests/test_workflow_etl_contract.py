@@ -20,6 +20,16 @@ def test_source_jobs_refuse_dispatch_outside_main():
     assert "if: ${{ github.ref == 'refs/heads/main' }}" in stackoverflow
 
 
+def test_only_the_github_source_job_can_read_issues():
+    """Without issues: read, search silently answers is:issue with pull requests."""
+    content = WORKFLOW_PATH.read_text(encoding="utf-8-sig")
+    job = content.split("  job_github:", 1)[1].split("  job_stackoverflow:", 1)[0]
+    declared = job.split("    permissions:\n", 1)[1].split("    outputs:", 1)[0]
+    assert sorted(line.strip() for line in declared.splitlines() if line.strip()) == [
+        "actions: read", "contents: read", "issues: read", "pull-requests: read"]
+    assert [line.strip() for line in content.splitlines()].count("issues: read") == 1
+
+
 def _load_workflow_text():
     return WORKFLOW_PATH.read_text(encoding="utf-8-sig")
 

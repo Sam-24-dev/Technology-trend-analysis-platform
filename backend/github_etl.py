@@ -592,13 +592,48 @@ class GitHubETL(BaseETL):
             return "cayendo"
         return "estable"
 
+    @staticmethod
+    def _matches_search(item, query):
+        """True when one result satisfies the repo, type, state and date terms of the query."""
+        if not isinstance(item, dict):
+            return False
+        terms = query.split()
+        pull = item.get("pull_request")
+        if ("is:issue" in terms and pull is not None) or ("is:pr" in terms and not isinstance(pull, dict)):
+            return False
+        for term in terms:
+            key, _, value = term.partition(":")
+            if key == "repo":
+                if not str(item.get("repository_url", "")).lower().endswith(f"/repos/{value}".lower()):
+                    return False
+            elif key in ("closed", "merged") and value:
+                start, _, end = value.partition("..")
+                happened = (pull or {}).get("merged_at") if key == "merged" else item.get("closed_at")
+                if item.get("state") != "closed" or not start <= str(happened or "")[:10] <= end:
+                    return False
+        return True
+
+    def _check_search_count(self, payload, query):
+        """Fail closed unless the total and its first page of results agree with the query.
+
+        The page is a sample: it cannot prove that every counted item matches.
+        """
+        if (not isinstance(payload, dict) or payload.get("incomplete_results") is not False
+                or type(payload.get("total_count")) is not int or payload["total_count"] < 0):
+            raise ETLExtractionError("GitHub search count is incomplete")
+        total, items = payload["total_count"], payload.get("items")
+        if not isinstance(items, list) or len(items) > total or (total and not items):
+            raise ETLExtractionError(f"GitHub search count contradicts its results: {query}")
+        if not all(self._matches_search(item, query) for item in items):
+            raise ETLExtractionError(f"GitHub search returned results outside the query: {query}")
+
     def _count_search_items(self, query):
         for retry in range(HTTP_MAX_RETRIES):
             try:
                 response = requests.get(
                     f"{GITHUB_API_BASE}/search/issues",
                     headers=GITHUB_HEADERS,
-                    params={"q": query, "per_page": 1},
+                    params={"q": query, "per_page": PER_PAGE if self.strict_recovery else 1},
                     timeout=REQUEST_TIMEOUT_SECONDS,
                 )
             except requests.exceptions.RequestException as exc:
@@ -608,10 +643,8 @@ class GitHubETL(BaseETL):
 
             if response.status_code == 200:
                 payload = response.json()
-                if self.strict_recovery and (not isinstance(payload, dict)
-                        or payload.get("incomplete_results") is not False
-                        or type(payload.get("total_count")) is not int or payload["total_count"] < 0):
-                    raise ETLExtractionError("GitHub search count is incomplete")
+                if self.strict_recovery:
+                    self._check_search_count(payload, query)
                 return int(payload.get("total_count", 0))
 
             if response.status_code == 403 and self.esperar_rate_limit(response):

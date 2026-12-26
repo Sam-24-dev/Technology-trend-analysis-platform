@@ -43,8 +43,78 @@ def test_search_rejects_incomplete_response(extractor, monkeypatch, payload):
 
 def test_search_preserves_a_real_zero(extractor, monkeypatch):
     monkeypatch.setattr(github_etl.requests, "get", lambda *a, **kw: response(
-        200, {"total_count": 0, "incomplete_results": False}))
+        200, {"total_count": 0, "incomplete_results": False, "items": []}))
     assert extractor._count_search_items("synthetic query") == 0
+
+
+WINDOW = "2025-12-26..2026-12-26"
+ISSUES = f"repo:o/r is:issue closed:{WINDOW}"
+PULLS = f"repo:o/r is:pr closed:{WINDOW}"
+MERGED = f"repo:o/r is:pr is:merged merged:{WINDOW}"
+CLOSED = "2026-06-01T12:00:00Z"
+ISSUE = {"repository_url": "https://api.github.com/repos/o/r", "state": "closed", "closed_at": CLOSED}
+PULL = ISSUE | {"pull_request": {"merged_at": CLOSED}}
+UNMERGED = ISSUE | {"pull_request": {"merged_at": None}}
+
+
+def searching(monkeypatch, total, items, sent=None):
+    def get(url, headers=None, params=None, timeout=None):
+        if sent is not None:
+            sent.append(params)
+        payload = {"total_count": total, "incomplete_results": False}
+        return response(200, payload if items is None else payload | {"items": items})
+    monkeypatch.setattr(github_etl.requests, "get", get)
+
+
+@pytest.mark.parametrize("query,item", [
+    (ISSUES, ISSUE), (PULLS, PULL), (PULLS, UNMERGED), (MERGED, PULL),
+    (ISSUES, ISSUE | {"closed_at": "2025-12-26T00:00:00Z"}),
+    (ISSUES, ISSUE | {"closed_at": "2026-12-26T23:59:59Z"}),
+    (ISSUES, ISSUE | {"repository_url": "https://api.github.com/repos/O/R"}),
+])
+def test_search_accepts_results_that_match_the_query(extractor, monkeypatch, query, item):
+    searching(monkeypatch, 7, [item, item])
+    assert extractor._count_search_items(query) == 7
+
+
+@pytest.mark.parametrize("query,item", [
+    # A token without issues: read gets pull requests back for is:issue.
+    (ISSUES, PULL), (PULLS, ISSUE), (MERGED, ISSUE), (MERGED, UNMERGED),
+    (ISSUES, ISSUE | {"repository_url": "https://api.github.com/repos/o/other"}),
+    (ISSUES, ISSUE | {"repository_url": "https://api.github.com/repos/xo/r"}),
+    (ISSUES, ISSUE | {"state": "open"}),
+    (ISSUES, ISSUE | {"closed_at": "2025-12-25T23:59:59Z"}),
+    (ISSUES, ISSUE | {"closed_at": None}),
+    (MERGED, PULL | {"pull_request": {"merged_at": "2027-01-01T00:00:00Z"}}),
+    (ISSUES, None),
+])
+def test_search_rejects_results_that_do_not_match_the_query(extractor, monkeypatch, query, item):
+    valid = PULL if "is:pr" in query else ISSUE
+    searching(monkeypatch, 7, [valid, item])
+    with pytest.raises(ETLExtractionError, match="outside the query"):
+        extractor._count_search_items(query)
+
+
+@pytest.mark.parametrize("total,items", [(7, []), (7, None), (0, None), (0, [ISSUE]), (1, [ISSUE, ISSUE]),
+                                         (7, {"first": ISSUE})])
+def test_search_rejects_totals_that_contradict_the_results(extractor, monkeypatch, total, items):
+    searching(monkeypatch, total, items)
+    with pytest.raises(ETLExtractionError, match="contradicts"):
+        extractor._count_search_items(ISSUES)
+
+
+@pytest.mark.parametrize("strict,sample", [(True, 100), (False, 1)])
+def test_only_strict_search_fetches_and_checks_a_sample(extractor, monkeypatch, strict, sample):
+    extractor.strict_recovery, sent = strict, []
+    searching(monkeypatch, 3, [ISSUE], sent)
+    assert extractor._count_search_items(ISSUES) == 3
+    assert sent == [{"q": ISSUES, "per_page": sample}]
+    searching(monkeypatch, 3, [PULL], sent)
+    if strict:
+        with pytest.raises(ETLExtractionError):
+            extractor._count_search_items(ISSUES)
+    else:
+        assert extractor._count_search_items(ISSUES) == 3
 
 
 @pytest.mark.parametrize("method", ["_count_search_items", "_count_releases_since",

@@ -41,7 +41,7 @@ class FakeGitHub:
         query = dict(parse_qsl(parts.query)) | {k: str(v) for k, v in (params or {}).items()}
         self.calls.append((parts.netloc, parts.path, query))
         if parts.path == "/search/issues":
-            return Reply({"total_count": 0, "incomplete_results": False})
+            return Reply({"total_count": 0, "incomplete_results": False, "items": []})
         kind = parts.path.rsplit("/", 1)[1]
         size, page = int(query["per_page"]), int(query.get("page", 1))
         if kind == "releases" and page * size > 1000:
@@ -92,6 +92,14 @@ def test_counts_every_eligible_record_beyond_the_former_caps(github, commits, re
     assert metrics["active_contributors"] == min(commits, 37)
     assert metrics["releases_count"] == releases - len(range(0, releases, 5))
     assert all(host == "api.github.com" for host, _, _ in github.calls)
+
+
+def test_search_queries_name_the_record_type_they_count(github):
+    """The response check derives the expected type from the query, so the query is pinned here."""
+    collect()
+    window = f"{github_etl.FECHA_INICIO_STR}..{github_etl.FECHA_FIN_STR}"
+    assert [query["q"] for _, path, query in github.calls if path == "/search/issues"] == [
+        f"repo:o/r is:pr is:merged merged:{window}", f"repo:o/r is:issue closed:{window}"]
 
 
 def test_drafts_are_not_counted(github):
