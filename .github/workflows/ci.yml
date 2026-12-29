@@ -40,7 +40,7 @@ jobs:
         run: python -m pytest tests/ -v
 
       - name: Test weekly App token handling
-        run: node --test tests/test_weekly_app_token.cjs
+        run: node --test tests/test_weekly_app_token.cjs tests/test_credential_probe.cjs
 
   frontend_quality:
     name: Frontend quality

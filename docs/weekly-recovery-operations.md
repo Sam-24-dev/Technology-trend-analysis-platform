@@ -87,8 +87,8 @@ after deployment. Do not treat a failed verification as a successful recovery.
 
 | Environment | Secret | Jobs that declare it |
 | --- | --- | --- |
-| `stackoverflow-extraction` | `STACKOVERFLOW_KEY` | ETL `job_stackoverflow` |
-| `weekly-publication` | `TTAP_APP_PRIVATE_KEY` | ETL `job_publish`, recovery `recover` |
+| `stackoverflow-extraction` | `STACKOVERFLOW_KEY` | ETL `job_stackoverflow`, probe `stackoverflow` |
+| `weekly-publication` | `TTAP_APP_PRIVATE_KEY` | ETL `job_publish`, recovery `recover`, probe `publisher` |
 
 Declaring `environment:` in a workflow does not protect anything by itself.
 GitHub creates a missing environment with no rules, and a job whose environment
@@ -110,17 +110,39 @@ deleted. Configure in this order; each step leaves the workflows working.
 4. Merge the workflow change, only while no `data/weekly-recovery-*` pull
    request is open: moving `main` would make that pull request fail deployment.
 5. Delete the repository secrets `STACKOVERFLOW_KEY` and
-   `TTAP_APP_PRIVATE_KEY` before the next run, so that run exercises only the
-   environment secrets.
-6. In the first run, confirm that the publisher obtains its token and that the
-   Stack Overflow log has no `STACKOVERFLOW_KEY no configurado` warning and
-   reports more than 300 remaining requests; a missing key does not fail the
-   job. Then delete the previous private key in the GitHub App settings.
+   `TTAP_APP_PRIVATE_KEY`. They add no recovery, because an environment secret
+   takes precedence, and while they exist a probe result could come from them.
+6. Run the credential probe and follow *Credential probe* below before removing
+   any GitHub App private key.
 
 Environment rules are evaluated against `main` for `pull_request_target`, so no
 workflow triggered by a pull request may declare these environments.
 `tests/test_workflow_secret_boundaries.py` pins which jobs may declare them; it
 cannot observe the repository settings.
+
+## Credential probe
+
+`credential_probe.yml` checks both environment secrets without an extraction and
+with the ETL workflow disabled. It starts only by hand, for the repository owner,
+on `main`: `gh workflow run credential_probe.yml --ref main`. It sends GET
+requests only, without retries, and leaves two environment deployment records.
+
+- **Publisher App key.** A two-minute JWT reads the App and its installation on
+  this repository, and the log shows the key's public SHA-256 fingerprint. No
+  installation token is created, so the selected repository list and token
+  issuance are not checked here; the publisher checks both and fails closed.
+- **Stack Overflow key.** One `/2.3/info` call must return the keyed daily quota.
+  That shows the API accepted a registered key, not which key it was. After a
+  throttle (`error_id` 502) the result says nothing about the key.
+
+Compare the fingerprint with *Private keys* in the App settings only after
+`Result: PASS`. After a failed App check delete no key: set the environment
+secret again from a new key and repeat.
+
+- It matches the key generated for the environment: delete any other key and run
+  the probe once more. Rotation ends when that key is the only one and passes.
+- It matches an older key, even if it is the only one listed: generate a new key,
+  set it as the environment secret, probe again and only then delete the older one.
 
 ## Acceptance and recovery
 
