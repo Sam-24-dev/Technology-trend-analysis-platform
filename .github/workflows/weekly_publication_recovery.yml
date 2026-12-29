@@ -39,6 +39,7 @@ jobs:
   recover:
     needs: discover
     if: ${{ needs.discover.outputs.pending == 'true' }}
+    environment: weekly-publication
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

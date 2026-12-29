@@ -9,7 +9,8 @@ the repository rules and the first controlled run are independently approved.
 The weekly workflow schedules Monday at 08:17 UTC and supports manual dispatch.
 Its source jobs refuse a dispatch on a ref other than `main`. This guard is not
 an access-control boundary against an actor who can modify the dispatched
-workflow itself; restrict workflow dispatch and secret access accordingly.
+workflow itself; the boundary for credentials is the environment configuration
+described under [Credential environments](#credential-environments).
 GitHub and Stack Overflow extraction are mandatory; no current Reddit source
 job runs. The authenticated base commit supplies historical Reddit only when
 its independently pinned receipt, source files and three bridges validate.
@@ -70,9 +71,10 @@ after deployment. Do not treat a failed verification as a successful recovery.
    read. The workflow's own token separately uses Actions: read and Contents:
    read. The admission workflow additionally needs Checks: write.
 2. Configure `TTAP_APP_ID` and `TTAP_APP_INSTALLATION_ID` as repository
-   variables, and `TTAP_APP_PRIVATE_KEY` as a repository secret. Never print
-   the private key or installation token. The token request is restricted to
-   this repository and expires automatically.
+   variables, and the two secrets as described under
+   [Credential environments](#credential-environments). Never print the private
+   key or installation token. The token request is restricted to this
+   repository and expires automatically.
 3. Require the exact-head `Weekly recovery admission` check and the existing
    applicable CI checks for weekly PRs. Do not disable existing protections.
 4. Confirm Pages configuration and that the repository remains public. Standard
@@ -80,6 +82,45 @@ after deployment. Do not treat a failed verification as a successful recovery.
    an account allowance and can have costs; the three artifacts currently have
    nine-day retention. Confirm a zero-cost operational arrangement without
    inspecting private billing unless the owner separately authorizes it.
+
+## Credential environments
+
+| Environment | Secret | Jobs that declare it |
+| --- | --- | --- |
+| `stackoverflow-extraction` | `STACKOVERFLOW_KEY` | ETL `job_stackoverflow` |
+| `weekly-publication` | `TTAP_APP_PRIVATE_KEY` | ETL `job_publish`, recovery `recover` |
+
+Declaring `environment:` in a workflow does not protect anything by itself.
+GitHub creates a missing environment with no rules, and a job whose environment
+lacks a secret silently receives a repository secret of the same name. A
+repository secret also stays readable by any workflow on any branch until it is
+deleted. Configure in this order; each step leaves the workflows working.
+
+1. Before merging the workflow change, create both environments under
+   *Settings > Environments*. In each, set *Deployment branches and tags* to
+   *Selected branches and tags* with a single rule of ref type **Branch** and
+   name `main`. Add no tag rule, required reviewer or wait timer, and disable
+   administrator bypass.
+2. Add each secret to its environment. Secrets cannot be read back: take the
+   Stack Overflow key from the Stack Apps registration, and generate a new
+   private key for the GitHub App instead of reusing the stored one.
+3. Check names and branch rules, which exposes no values:
+   `gh api repos/OWNER/REPO/environments/NAME/secrets` and
+   `gh api repos/OWNER/REPO/environments/NAME/deployment-branch-policies`.
+4. Merge the workflow change, only while no `data/weekly-recovery-*` pull
+   request is open: moving `main` would make that pull request fail deployment.
+5. Delete the repository secrets `STACKOVERFLOW_KEY` and
+   `TTAP_APP_PRIVATE_KEY` before the next run, so that run exercises only the
+   environment secrets.
+6. In the first run, confirm that the publisher obtains its token and that the
+   Stack Overflow log has no `STACKOVERFLOW_KEY no configurado` warning and
+   reports more than 300 remaining requests; a missing key does not fail the
+   job. Then delete the previous private key in the GitHub App settings.
+
+Environment rules are evaluated against `main` for `pull_request_target`, so no
+workflow triggered by a pull request may declare these environments.
+`tests/test_workflow_secret_boundaries.py` pins which jobs may declare them; it
+cannot observe the repository settings.
 
 ## Acceptance and recovery
 
