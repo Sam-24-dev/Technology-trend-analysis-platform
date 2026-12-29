@@ -36,7 +36,9 @@ async function checkApp({ appId, installationId, privateKey, now, fetcher, log }
   try { key = crypto.createPrivateKey(privateKey); } catch (_) {
     throw new ProbeError('TTAP_APP_PRIVATE_KEY is not a readable private key');
   }
-  check(key.asymmetricKeyType === 'rsa', 'TTAP_APP_PRIVATE_KEY is not an RSA key');
+  // Same minimum the publisher enforces before it signs.
+  check(key.asymmetricKeyType === 'rsa' && key.asymmetricKeyDetails.modulusLength >= 2048,
+    'TTAP_APP_PRIVATE_KEY is not an RSA key of at least 2048 bits');
   // Same value GitHub lists for each key in the App settings; it derives from the public half only.
   const spki = crypto.createPublicKey(key).export({ type: 'spki', format: 'der' });
   log('Private key fingerprint: SHA256:' + crypto.createHash('sha256').update(spki).digest('base64'));
@@ -69,19 +71,25 @@ async function checkApp({ appId, installationId, privateKey, now, fetcher, log }
 
 async function checkStackOverflow({ key, fetcher, log }) {
   check(key, 'STACKOVERFLOW_KEY is empty; anonymous access is not accepted');
+  // A pasted space, newline or invisible character would be sent as part of the key.
+  check(!/[\s\p{C}]/u.test(key), 'STACKOVERFLOW_KEY contains whitespace or control characters');
   const query = new URLSearchParams({ site: 'stackoverflow', key });
   const { status, body } = await get(fetcher, `https://api.stackexchange.com/2.3/info?${query}`,
     { Accept: 'application/json' });
   if (Number.isSafeInteger(body?.backoff)) log(`Stack Exchange asks for a ${body.backoff}s backoff before another call.`);
   const errorId = Number.isSafeInteger(body?.error_id) ? body.error_id : null;
   const hint = { 400: ': the key was probably rejected', 502: ': throttled, inconclusive' }[errorId] ?? '';
-  check(status === 200 && errorId === null, `Stack Exchange refused the request (HTTP ${status}, error_id ${errorId})${hint}`);
-  check(Array.isArray(body?.items) && body.items.length > 0
-    && Number.isSafeInteger(body.quota_max) && Number.isSafeInteger(body.quota_remaining), 'invalid Stack Exchange answer');
+  // Any error field means failure, whatever its type: the wrapper only carries them on errors.
+  const failed = ['error_id', 'error_name', 'error_message'].some(name => Object.hasOwn(body ?? {}, name));
+  check(status === 200 && !failed, `Stack Exchange refused the request (HTTP ${status}, error_id ${errorId})${hint}`);
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  check(Array.isArray(body?.items) && body.items.length > 0 && count(body.quota_max) && count(body.quota_remaining)
+    && body.quota_remaining <= body.quota_max && (body.backoff === undefined || count(body.backoff)),
+    'invalid Stack Exchange answer');
   log(`Stack Exchange quota_max ${body.quota_max}, quota_remaining ${body.quota_remaining}`);
   check(body.quota_max >= KEYED_QUOTA, `quota_max ${body.quota_max} is below the keyed quota: the key was not applied`);
-  log('A registered Stack Exchange key was accepted: PASS');
-  log('Not checked: which registered key it is; the quota does not identify it.');
+  log('Stack Exchange accepted the request with this key: PASS');
+  log('Not checked: which registered key it is. The quota is shared by IP and identifies none.');
 }
 
 async function main(mode, env, fetcher, log) {

@@ -110,6 +110,16 @@ test('refuses absent or unusable App credentials before any request', async () =
   }
 });
 
+test('rejects an RSA key below the size the publisher accepts, before any request', async () => {
+  const short = crypto.generateKeyPairSync('rsa', { modulusLength: 1024,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const calls = [];
+  const result = await run(checkApp, { ...appConfig, privateKey: short.privateKey, fetcher: github({}, calls) });
+  assert.match(result.error.message, /2048/);
+  assert.equal(calls.length, 0);
+  assertNoSecrets(result.output);
+});
+
 test('shows the fingerprint of a key GitHub does not accept', async () => {
   const other = pair().privateKey;
   const result = await run(checkApp, { ...appConfig, privateKey: other, fetcher: async () => reply(401, {}) });
@@ -142,7 +152,7 @@ test('never falls back to anonymous Stack Exchange access', async () => {
     assert.equal(calls.length, 0);
   }
   for (const quotaMax of [300, 9999]) {
-    const anonymous = await run(checkStackOverflow, so({ ...quota, quota_max: quotaMax }));
+    const anonymous = await run(checkStackOverflow, so({ ...quota, quota_max: quotaMax, quota_remaining: quotaMax - 1 }));
     assert.match(anonymous.error.message, new RegExp('quota_max ' + quotaMax));
   }
 });
@@ -164,6 +174,41 @@ test('fails once, without retrying, on Stack Exchange errors and invalid answers
     { key: SO_KEY, fetcher: async url => { throw new Error('unexpected redirect ' + url); } });
   assert.match(redirected.error.message, /request failed/);
   assertNoSecrets(redirected.output);
+});
+
+test('refuses a Stack Exchange key with whitespace or invisible characters before any request', async () => {
+  for (const bad of ['   ', ` ${SO_KEY}`, `${SO_KEY}\n`, `${SO_KEY}\r`, `${SO_KEY}\t`, 'synthetic stack', `${SO_KEY}\u0000`,
+    `${SO_KEY}\u007f`, `\ufeff${SO_KEY}`, `${SO_KEY}\u200b`, `${SO_KEY}\u00a0`]) {
+    const calls = [];
+    const result = await run(checkStackOverflow, { ...so(quota, 200, calls), key: bad });
+    assert.match(result.error.message, /whitespace or control/, JSON.stringify(bad.length));
+    assert.equal(calls.length, 0);
+    assertNoSecrets(result.output);
+  }
+});
+
+test('requires coherent integer quotas', async () => {
+  for (const change of [{ quota_remaining: -1 }, { quota_remaining: 10001 }, { quota_remaining: 1.5 },
+    { quota_remaining: '9000' }, { quota_max: -1, quota_remaining: -2 }]) {
+    const result = await run(checkStackOverflow, so({ ...quota, ...change }));
+    assert.match(result.error.message, /invalid/, JSON.stringify(change));
+  }
+  for (const quotaRemaining of [0, 10000]) {
+    const result = await run(checkStackOverflow, so({ ...quota, quota_remaining: quotaRemaining }));
+    assert.equal(result.error, null);
+  }
+});
+
+test('rejects any answer that also carries an error or a malformed backoff', async () => {
+  for (const change of [{ error_id: '400', error_name: 'bad_parameter' }, { error_id: null }, { error_id: {} },
+    { error_name: 'bad_parameter' }, { error_message: `key ${SO_KEY}` }, { backoff: '17' }, { backoff: -1 }]) {
+    const calls = [];
+    const result = await run(checkStackOverflow, so({ ...quota, ...change }, 200, calls));
+    assert.ok(result.error instanceof ProbeError, JSON.stringify(change));
+    assert.doesNotMatch(result.output, /PASS/);
+    assert.equal(calls.length, 1);
+    assertNoSecrets(result.output);
+  }
 });
 
 test('CLI is confined to this repository and main, and prints no secrets', () => {
