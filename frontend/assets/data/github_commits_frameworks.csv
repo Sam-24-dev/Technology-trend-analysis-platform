@@ -1,6 +1,6 @@
 framework,repo,commits_2025,active_contributors,merged_prs,closed_issues,releases_count,commits_prev,delta_commits,growth_pct,trend_direction,ranking
-Next.js,vercel/next.js,4989,254,4725,3007,556,,,,,1
-Angular,angular/angular,4044,240,4244,1357,168,,,,,2
-Svelte,sveltejs/svelte,781,143,790,506,98,,,,,3
-React,react/react,629,101,670,565,31,,,,,4
-Vue 3,vuejs/core,429,110,1131,439,56,,,,,5
+Next.js,vercel/next.js,5542,246,5353,2796,557,,,,,1
+Angular,angular/angular,4018,244,4063,1534,159,,,,,2
+Svelte,sveltejs/svelte,1016,212,1110,860,78,,,,,3
+React,react/react,636,101,677,629,22,,,,,4
+Vue 3,vuejs/core,529,128,1444,477,58,,,,,5
