@@ -87,8 +87,8 @@ after deployment. Do not treat a failed verification as a successful recovery.
 
 | Environment | Secret | Jobs that declare it |
 | --- | --- | --- |
-| `stackoverflow-extraction` | `STACKOVERFLOW_KEY` | ETL `job_stackoverflow` |
-| `weekly-publication` | `TTAP_APP_PRIVATE_KEY` | ETL `job_publish`, recovery `recover` |
+| `stackoverflow-extraction` | `STACKOVERFLOW_KEY` | ETL `job_stackoverflow`, probe `stackoverflow` |
+| `weekly-publication` | `TTAP_APP_PRIVATE_KEY` | ETL `job_publish`, recovery `recover`, probe `publisher` |
 
 Declaring `environment:` in a workflow does not protect anything by itself.
 GitHub creates a missing environment with no rules, and a job whose environment
@@ -101,26 +101,64 @@ deleted. Configure in this order; each step leaves the workflows working.
    *Selected branches and tags* with a single rule of ref type **Branch** and
    name `main`. Add no tag rule, required reviewer or wait timer, and disable
    administrator bypass.
-2. Add each secret to its environment. Secrets cannot be read back: take the
-   Stack Overflow key from the Stack Apps registration, and generate a new
-   private key for the GitHub App instead of reusing the stored one.
+2. Add each secret to its environment. Secrets cannot be read back, and Stack
+   Apps does not display a new API key again: take the Stack Overflow key from
+   your password manager or generate another one in Stack Apps. Generate a new private
+   key for the GitHub App instead of reusing the stored one.
 3. Check names and branch rules, which exposes no values:
    `gh api repos/OWNER/REPO/environments/NAME/secrets` and
    `gh api repos/OWNER/REPO/environments/NAME/deployment-branch-policies`.
 4. Merge the workflow change, only while no `data/weekly-recovery-*` pull
    request is open: moving `main` would make that pull request fail deployment.
 5. Delete the repository secrets `STACKOVERFLOW_KEY` and
-   `TTAP_APP_PRIVATE_KEY` before the next run, so that run exercises only the
-   environment secrets.
-6. In the first run, confirm that the publisher obtains its token and that the
-   Stack Overflow log has no `STACKOVERFLOW_KEY no configurado` warning and
-   reports more than 300 remaining requests; a missing key does not fail the
-   job. Then delete the previous private key in the GitHub App settings.
+   `TTAP_APP_PRIVATE_KEY`; keep the environment secrets. An environment secret
+   takes precedence, so the copies add no recovery, and while they exist a probe
+   result could come from them. This revokes nothing.
+6. Run the credential probe and follow *Credential probe* below before revoking
+   any GitHub App private key.
 
 Environment rules are evaluated against `main` for `pull_request_target`, so no
 workflow triggered by a pull request may declare these environments.
 `tests/test_workflow_secret_boundaries.py` pins which jobs may declare them; it
 cannot observe the repository settings.
+
+## Credential probe
+
+`credential_probe.yml` checks both environment secrets without an extraction and
+with the ETL workflow disabled. It starts only by hand, for the repository owner,
+on `main`: `gh workflow run credential_probe.yml --ref main`. It sends GET
+requests only, without retries, and leaves two environment deployment records.
+
+- **Publisher App key.** A two-minute JWT reads the App and its installation on
+  this repository, and the log shows the key's public SHA-256 fingerprint. It
+  requires an RSA key of at least 2048 bits, like the publisher. No installation
+  token is created, so the selected repository list and token issuance are not
+  checked here; the publisher checks both and fails closed.
+- **Stack Overflow key.** One `/2.3/info` call that the API must accept with the
+  key and answer with the daily quota of a keyed request. An invalid key is
+  rejected (`bad_parameter`). It does not show which key this is: the quota is
+  shared by IP across applications. After a throttle (`error_id` 502) the result
+  says nothing about the key. Stack Exchange asks to query `/info` at most once
+  an hour, so leave that long between runs.
+
+A `PASS` proves authentication only. The publication path is proven by a real
+weekly cycle: token issuance, data pull request, admission, merge and deploy.
+
+### Revoking an App private key
+
+Revocation is irreversible and separate from deleting secrets. Before it, write
+down for every key listed under *Private keys*: fingerprint, date added, and who
+holds it (environment secret, repository secret, a file on a computer, another
+workflow or service). Take the current fingerprint only from a `Result: PASS`.
+
+- The `PASS` shows the newly generated key: revoke the key it replaces, after
+  confirming that nothing else signs with it. Then run the probe again.
+- It shows an older key, even if it is the only one listed: generate a new key,
+  set it as the environment secret, run the probe, and only then revoke.
+- A listed key has an unknown origin or consumer: revoke nothing until you have
+  identified it.
+- The App check fails: revoke nothing and read the reason. If the key is the
+  cause, set the environment secret from a newly generated key.
 
 ## Acceptance and recovery
 

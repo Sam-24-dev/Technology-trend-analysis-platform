@@ -16,7 +16,13 @@ EXPECTED = {
         CHECKOUT_PYTHON + ["actions/upload-artifact"]),
     ("etl_semanal.yml", "job_publish"): PUBLISH,
     ("weekly_publication_recovery.yml", "recover"): PUBLISH,
+    ("credential_probe.yml", "publisher"): (
+        "weekly-publication", "TTAP_APP_PRIVATE_KEY", "Check the publisher App key", ["actions/checkout"]),
+    ("credential_probe.yml", "stackoverflow"): (
+        "stackoverflow-extraction", "STACKOVERFLOW_KEY", "Check the Stack Overflow key", ["actions/checkout"]),
 }
+PROBE_GATE = ("github.repository == 'Sam-24-dev/Technology-trend-analysis-platform' && github.ref == 'refs/heads/main' "
+              "&& github.actor == 'Sam-24-dev' && github.triggering_actor == 'Sam-24-dev'")
 TRIGGERS = {"etl_semanal.yml": {"schedule", "workflow_dispatch"},
             "weekly_publication_recovery.yml": {"schedule", "workflow_run"}}
 
@@ -76,3 +82,33 @@ def test_credential_workflows_keep_their_triggers_and_read_only_permissions():
             "actions: read", "contents: read", "pull-requests: read"], name
     for name, job in EXPECTED:
         assert not re.search(r"(?m)^    permissions:", _job(_workflows()[name], job)), job
+
+
+def test_credential_probe_only_starts_by_hand_for_the_owner_on_main():
+    text = _workflows()["credential_probe.yml"]
+    block = re.search(r"(?m)^on:[ \t]*\n((?:(?:[ \t].*)?\n)+)", text).group(1)
+    assert block.strip() == "workflow_dispatch:"
+    assert re.findall(r"(?m)^[ \t]*permissions:.*\n((?:  .*\n)+)", text) == ["  contents: read\n"]
+    assert len(re.findall(r"\bpermissions[\"']?[ \t]*:", text)) == 1
+    jobs = re.findall(r"(?m)^  ([\w-]+):[ \t]*$", text.split("\njobs:\n", 1)[1])
+    assert jobs == ["publisher", "stackoverflow"]
+    # Nothing may mask a failure or change how Node runs beside a secret.
+    assert not re.search(r"continue-on-error|\b(shell|defaults|container|services)[ \t]*:|NODE_", text)
+    assert len(re.findall(r"\benv[\"']?[ \t]*:", text)) == 2
+    keys = {"app": ["persist-credentials", "TTAP_APP_ID", "TTAP_APP_INSTALLATION_ID", "TTAP_APP_PRIVATE_KEY"],
+            "stackoverflow": ["persist-credentials", "STACKOVERFLOW_KEY"]}
+    for job, mode in zip(jobs, keys):
+        body = _job(text, job)
+        assert re.findall(r"(?m)^          ([\w-]+):", body) == keys[mode], job
+        assert re.findall(r"(?m)^    if:[ \t]*(.*?)[ \t]*$", body) == [PROBE_GATE], job
+        assert re.findall(r"(?m)^[ \t]+(?:- )?run:[ \t]*(.*?)[ \t]*$", body) == [
+            f"node scripts/credential_probe.cjs {mode}"], job
+        assert "persist-credentials: false" in body and "github.token" not in body, job
+
+
+def test_credential_probe_script_has_no_way_to_write_or_mint_tokens():
+    script = (WORKFLOWS.parents[1] / "scripts/credential_probe.cjs").read_text(encoding="utf-8")
+    assert re.findall(r"method:\s*(\S+?),", script) == ["'GET'"]
+    assert script.count("fetcher(") == 1 and not re.search(r"\bfetch\(|\bimport\b", script)
+    assert re.findall(r"require\((.*?)\)", script) == ["'node:crypto'", "'node:util'"]
+    assert not re.search(r"access_tokens|POST|PATCH|PUT|DELETE|writeFile|appendFile|child_process", script)
