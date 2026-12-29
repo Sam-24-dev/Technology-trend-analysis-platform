@@ -39,7 +39,7 @@ _flutter.buildConfig = {"engineRevision":"78fc3012e45889657f72359b005af7beac47ba
 
 _flutter.loader.load({
   serviceWorkerSettings: {
-    serviceWorkerVersion: "564839174",
+    serviceWorkerVersion: "3963847715",
     timeoutMillis: 1000,
   },
   onEntrypointLoaded: async function(engineInitializer) {
