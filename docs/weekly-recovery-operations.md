@@ -180,6 +180,14 @@ workflow or service). Take the current fingerprint only from a `Result: PASS`.
   a separately reviewed, authorized deployment of known-good data; this
   workflow does not automatically roll back production.
 
+## Weekly watchdog
+`weekly_watchdog.yml` keeps one owner-assigned issue per week, writes only issues and closes it once data is live.
+- Activate after merge, with the ETL still disabled and before Monday 08:17 UTC: set the variable
+  `TTAP_WATCHDOG_ENABLED=true`, then `gh workflow run weekly_watchdog.yml --ref main`. Expect an `etl_disabled` issue
+  and its e-mail; enable the ETL, run it again, expect the issue to close. No e-mail: fix notification settings first.
+- It cannot report its own silence: GitHub delays or drops schedules and disables them after 60 idle days. With no
+  data PR by Tuesday, check `gh run list --workflow weekly_watchdog.yml`. Closing an issue by hand mutes its repeats.
+
 ## Trusted code before admission
 
 Both privileged workflows resolve a pre-merge code SHA before any checkout or
