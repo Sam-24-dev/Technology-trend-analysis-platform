@@ -49,6 +49,10 @@ def run(conclusion="success", created=1, status="completed", updated=None):
             "created_at": iso(created), "updated_at": iso(created if updated is None else updated)}
 
 
+def paged(rows, size=100):
+    return [rows[first:first + size] for first in range(0, len(rows), size)] or [[]]
+
+
 class Fake:
     def __init__(self, served=OLD, main=OLD, etl="active", runs=(), prs=(), deploys=(), candidate=NEW):
         self.served, self.main, self.candidate, self.etl = served, main, candidate, etl
@@ -65,15 +69,16 @@ class Fake:
         if self.broken:
             raise OSError("GitHub unavailable")
         path = path.removeprefix(f"repos/{wd.REPOSITORY}")
-        if method != "GET":
+        if method not in ("GET", "PAGES"):
             return json.dumps(self.write(method, path, payload)).encode()
+        assert (method == "PAGES") == path.endswith("&per_page=100"), "listings are read whole, the rest once"
         if path.startswith("/contents/"):
             raw = self.main if path.endswith("ref=main") else self.candidate
             return json.dumps({"content": base64.b64encode(raw).decode()}).encode()
         return json.dumps(self.read(path)).encode()
 
     def read(self, path):
-        """Answer exactly the queries the watchdog must send, one page at a time."""
+        """Answer exactly the queries the watchdog must send; a listing comes as its pages."""
         self.gets.append(path)
         flows = "/actions/workflows"
         if path == f"{flows}/etl_semanal.yml":
@@ -84,20 +89,19 @@ class Fake:
             return {"parents": [{"sha": self.parent}]}
         if path.startswith("/pulls/"):
             return next(found for found in self.prs if path == f"/pulls/{found['number']}")
-        query, page = re.fullmatch(r"(.+)&per_page=100&page=([0-9]+)", path).groups()
+        query = path.removesuffix("&per_page=100")
         author, newest = "/issues?state=all&creator=", "&sort=created&direction=desc"
         lists = {f"{author}ttap-weekly-publisher%5Bbot%5D{newest}": [
                      {"id": found["number"], "number": found["number"], "state": found["state"],
                       "created_at": found["created_at"], "pull_request": {"merged_at": found["merged_at"]}}
-                     for found in self.prs] + [{"id": 0, "state": "open", "created_at": iso(0)}],  # not a PR
+                     for found in self.prs],
                  f"{author}github-actions%5Bbot%5D{newest}": self.issues[::-1]}
         keyed = {re.escape(f"{flows}/etl_semanal.yml/runs?branch=main&created=%3E%3D") + r"[0-9T:-]+Z": self.runs,
                  re.escape(f"{flows}/deploy_frontend.yml/runs?head_sha={'a' * 40}"): self.deploys}
-        window = slice((int(page) - 1) * 100, int(page) * 100)
         if query in lists:
-            return lists[query][window]
+            return paged(lists[query])
         rows = next(rows for pattern, rows in keyed.items() if re.fullmatch(pattern, query))
-        return {"total_count": len(rows), "workflow_runs": rows[window]}
+        return [{"total_count": len(rows), "workflow_runs": batch} for batch in paged(rows)]
 
     def write(self, method, path, payload):
         self.writes.append((method, path, payload))
@@ -203,11 +207,12 @@ def test_one_issue_per_week_notifies_each_change_once():
 def test_resolved_only_after_verified_publication_and_reopens_on_recurrence_or_keeps_older_weeks():
     fake = Fake(runs=[run("failure")])
     fake.check(2)
-    fake.runs = []
+    fake.runs, fake.prs = [], [pr("closed", merged=at(-150), week="2026-12-28")]
+    fake.deploys = [run("success", -150)]  # last week's publication is verified, this week's is not there
     assert fake.check(3) == [] and fake.writes == []  # nothing wrong, but nothing published yet
     fake.served, fake.main, fake.prs = NEW, manifest(at(5)), [pr("closed", merged=at(5))]
     assert fake.check(6) == [] and fake.writes == []  # Pages still behind main
-    fake.main, fake.prs, fake.etl = NEW, [], "disabled_manually"
+    fake.main, fake.deploys, fake.etl = NEW, [run("success", 5)], "disabled_manually"
     fake.check(4)
     assert fake.issues[0]["state"] == "open"
     fake.etl = "active"
@@ -246,8 +251,10 @@ def test_main_drives_the_real_commands(monkeypatch, tmp_path):
         if args[0] == "curl":
             assert args[-1].startswith(wd.PAGES + "?t=")
             return subprocess.CompletedProcess(args, 0, fake.served)
-        assert args[:3] == ["gh", "api", "--method"]
-        return subprocess.CompletedProcess(args, 0, fake.api(args[3], args[4], json.loads(input) if input else None))
+        assert args[:3] == ["gh", "api", "--method"] and ("--slurp" in args) is ("--paginate" in args)
+        method = "PAGES" if "--paginate" in args else args[3]
+        assert args[3] == ("GET" if method == "PAGES" else method)  # gh is never told a method of ours
+        return subprocess.CompletedProcess(args, 0, fake.api(method, args[4], json.loads(input) if input else None))
 
     monkeypatch.setattr(wd.subprocess, "run", command)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
@@ -291,8 +298,6 @@ def test_a_failed_deploy_behind_newer_pull_requests_is_never_reported_as_resolve
     fake = with_open_issue(Fake(**FRESH, prs=unmerged(newer) + [data, MERGED["prs"][0]], deploys=FAILED["deploys"]))
     assert fake.check(6) == ["urgent:deploy_failed"] and fake.issues[0]["state"] == "open"
     assert [path for path in fake.gets if path.startswith("/pulls/")] == ["/pulls/160"]
-    # The listing holds these PRs and one issue: one request per 100 rows, and one after a full last page.
-    assert sum("ttap-weekly-publisher" in path for path in fake.gets) == (newer + 3) // 100 + 1
 
 
 def test_the_newest_run_and_the_week_issue_are_found_past_the_first_page():
@@ -306,42 +311,40 @@ def test_the_newest_run_and_the_week_issue_are_found_past_the_first_page():
         fake.add("an unrelated automated issue")
     assert fake.check(2) == ["early:etl_failed"] and fake.writes == []
     fake.runs, fake.served, fake.main = [], NEW, NEW
+    fake.prs, fake.deploys = [pr("closed", merged=at(1))], [run("success", 1)]
     fake.check(3)
     assert fake.issues[0]["state"] == "closed"
 
 
 def closed_rows(first, total=100):
-    return [{"id": number, "state": "closed", "pull_request": {"merged_at": None}, "created_at": iso(-100)}
-            for number in range(first, first + total)]
+    return [{"id": number, "number": number, "state": "closed", "pull_request": {"merged_at": None},
+             "created_at": iso(-100)} for number in range(first, first + total)]
 
 
-def second_page_fails(page):
-    if page == 2:
-        raise subprocess.CalledProcessError(1, "gh")
-    return closed_rows(0)
+def gh_fails():
+    raise subprocess.CalledProcessError(1, "gh")
 
 
-def publisher_listing(answer):
+def answering(fragment, answer):
+    """A fault: every listing whose path holds the fragment gets this answer instead."""
     def apply(fake):
         original = fake.read
-        fake.read = lambda path: (answer(int(path.rsplit("=", 1)[1]))
-                                  if "ttap-weekly-publisher" in path else original(path))
+        fake.read = lambda path: answer() if fragment in path else original(path)
     return apply
-
-
-def short_of_total(fake):
-    original = fake.read
-    fake.read = lambda path: ({**original(path), "total_count": 2} if "deploy_frontend" in path else original(path))
 
 
 @pytest.mark.parametrize("fault, error, reason", [
     (lambda fake: setattr(fake, "broken", True), OSError, "unavailable"),
     (lambda fake: setattr(fake, "main", b"{}"), KeyError, "generated_at_utc"),
     (lambda fake: setattr(fake, "main", b"<html>"), ValueError, "Expecting value"),
-    (publisher_listing(lambda page: closed_rows(0, 100 if page == 1 else 50)), ValueError, "repeated"),
-    (publisher_listing(lambda page: closed_rows(page * 100)), ValueError, "too long"),
-    (publisher_listing(second_page_fails), subprocess.CalledProcessError, "gh"),
-    (short_of_total, ValueError, "Incomplete"),
+    (answering("ttap-weekly-publisher", gh_fails), subprocess.CalledProcessError, "gh"),
+    (answering("ttap-weekly-publisher", lambda: [closed_rows(0), closed_rows(0, 50)]), ValueError, "Repeated"),
+    (answering("ttap-weekly-publisher", lambda: paged(closed_rows(0, 1001))), ValueError, "too long"),
+    (answering("deploy_frontend", lambda: [{"total_count": 2, "workflow_runs": []}]), ValueError, "Incomplete"),
+    (answering("deploy_frontend", lambda: {}), ValueError, "Unreadable"),
+    (answering("deploy_frontend", lambda: [{"workflow_runs": []}]), ValueError, "Unreadable"),
+    (answering("deploy_frontend", lambda: [{"total_count": 0, "workflow_runs": {}}]), ValueError, "Unreadable"),
+    (answering("deploy_frontend", lambda: [{"total_count": 1, "workflow_runs": ["run"]}]), ValueError, "Unreadable"),
 ])
 def test_anything_unreadable_or_incomplete_fails_the_job_and_writes_nothing(fault, error, reason):
     fake = with_open_issue(Fake(**FRESH, prs=[pr("closed", merged=at(5))], deploys=[run("success", 5)]))
@@ -349,6 +352,42 @@ def test_anything_unreadable_or_incomplete_fails_the_job_and_writes_nothing(faul
     with pytest.raises(error, match=reason):
         fake.check(6)
     assert fake.writes == []
+
+
+@pytest.mark.parametrize("pages, count", [
+    (paged(closed_rows(0, 999)), 999),
+    (paged(closed_rows(0, 1000)), 1000),
+    (paged(closed_rows(0, 90), 30), 90),  # pages shorter than asked for, followed by more
+    ([[]], 0),
+])
+def test_a_listing_of_up_to_a_thousand_items_is_read_whole(pages, count):
+    assert len(wd.listed(lambda *_: json.dumps(pages).encode(), "/issues?state=all")) == count
+
+
+@pytest.mark.parametrize("row", [
+    {"state": "merged"}, {"number": "160"}, {"created_at": None}, {"pull_request": None},
+    {"pull_request": {}}, {"pull_request": {"merged_at": 0}},
+])
+def test_a_publisher_row_that_cannot_be_read_is_an_error_not_a_missing_pr(row):
+    fake = with_open_issue(Fake(**FRESH))
+    answering("ttap-weekly-publisher", lambda: [[{**closed_rows(1, 1)[0], **row}]])(fake)
+    with pytest.raises(ValueError, match="Unreadable"):
+        fake.check(6)
+    assert fake.writes == []
+
+
+@pytest.mark.parametrize("others, found", [(4, True), (5, False)])
+def test_the_search_for_the_last_data_pr_is_bounded_and_fails_loudly(others, found):
+    data = pr("closed", merged=at(-140), week="2026-12-28", number=150)
+    newer = [{**pr("closed", merged=at(-10 - n), week="2026-12-28", number=151 + n), "base": {"ref": "release"}}
+             for n in range(others)]
+    fake = Fake(prs=[data, *newer], deploys=[run("failure", -140)])
+    if found:
+        assert "urgent:deploy_failed" in fake.check(3)
+    else:
+        with pytest.raises(ValueError, match="cannot be identified"):
+            fake.check(3)
+    assert sum(path.startswith("/pulls/") for path in fake.gets) == 5
 
 
 @pytest.mark.parametrize("week, blocks", [("2027-01-04", False), ("2026-12-28", True)])
@@ -400,3 +439,32 @@ def test_a_hand_edited_issue_without_its_record_is_not_commented_on_every_run():
     assert fake.writes
     fake.check(3)
     assert fake.writes == []
+
+
+@pytest.mark.parametrize("answer", [{}, "", None, {"message": "error"}, [None], [{}], [{"id": "7"}], [{"id": 7}]])
+def test_a_malformed_publisher_listing_never_reads_as_an_empty_inventory(answer):
+    fake = Fake(**FRESH, prs=[pr("closed", merged=at(5))], deploys=FAILED["deploys"])
+    fake.check(6)
+    original = fake.read
+    fake.read = lambda path: answer if "ttap-weekly-publisher" in path else original(path)
+    with pytest.raises(ValueError):
+        fake.check(7)
+    assert fake.writes == [] and fake.issues[0]["state"] == "open"
+
+
+@pytest.mark.parametrize("ineligible", [
+    {"base": {"ref": "release"}},
+    {"head": {"ref": "docs/other", "sha": "d" * 40, "repo": {"full_name": wd.REPOSITORY}}},
+    {"head": {"ref": "data/weekly-recovery-2026-12-28", "sha": "d" * 40, "repo": {"full_name": "fork/repo"}}},
+    {"user": {"login": "someone"}},
+])
+def test_a_newer_merge_that_is_not_a_data_pr_does_not_hide_the_one_that_is(ineligible):
+    data = pr("closed", merged=at(-140), week="2026-12-28", number=150)
+    newer = {**pr("closed", merged=at(-10), week="2026-12-28", number=151), **ineligible}
+    fake = Fake(prs=[data, newer], deploys=[run("failure", -140)])
+    assert "urgent:deploy_failed" in fake.check(3)
+
+
+def test_an_issue_never_closes_without_a_visible_data_pr_and_its_deploy():
+    fake = with_open_issue(Fake(**FRESH))
+    assert fake.check(6) == [] and fake.writes == []

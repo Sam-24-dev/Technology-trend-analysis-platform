@@ -25,7 +25,7 @@ MAX_AGE = timedelta(hours=MAX_AGE_HOURS)
 EARLY_AFTER = timedelta(hours=22)  # Monday cron starts have been up to about 21 h late.
 URGENT_WITHIN = timedelta(hours=16)  # Hourly schedules here have left gaps of over 10 h.
 PAGES_GRACE, RUN_LIMIT, PUBLISH_GRACE = timedelta(hours=2), timedelta(hours=3), timedelta(minutes=15)
-PAGE_SIZE, MAX_PAGES = 100, 10  # A longer listing is an error, never a silently shortened answer.
+MAX_ITEMS, MAX_CANDIDATES = 1000, 5  # Listing size, and merged PRs read to find the last data PR.
 NEWEST = "sort=created&direction=desc"
 GUAYAQUIL = timezone(timedelta(hours=-5))  # Ecuador has no daylight saving time.
 WEEK = re.compile(r"<!-- ttap-watchdog week=([0-9]{4}-[0-9]{2}-[0-9]{2}) -->")
@@ -50,35 +50,60 @@ def get(api, path):
     return json.loads(api("GET", f"repos/{REPOSITORY}{path}"))
 
 
+def require(ok, reason="Unreadable listing"):
+    if not ok:
+        raise ValueError(reason)
+
+
 def listed(api, path, key=None):
-    """Every item of a listing, or an error: a partial answer never proves that all is well."""
-    items = []
-    for page in range(1, MAX_PAGES + 1):
-        body = get(api, f"{path}&per_page={PAGE_SIZE}&page={page}")
-        batch = body[key] if key else body
-        items += batch
-        if len(batch) < PAGE_SIZE:
-            break
-    else:
-        raise ValueError("Listing too long to verify")
-    if len({item["id"] for item in items}) != len(items) or (key and len(items) != body["total_count"]):
-        raise ValueError("Incomplete or repeated listing")
+    """Every item of a listing, or an error: a partial or malformed answer never proves that all is well.
+
+    gh follows GitHub's rel="next" links, the documented sign of more pages. A short page proves nothing.
+    """
+    pages = json.loads(api("PAGES", f"repos/{REPOSITORY}{path}&per_page=100"))
+    require(isinstance(pages, list) and pages)
+    if key:
+        require(all(isinstance(page, dict) and type(page.get("total_count")) is int for page in pages))
+    batches = [page.get(key) for page in pages] if key else pages
+    require(all(isinstance(batch, list) for batch in batches))
+    items = [item for batch in batches for item in batch]
+    require(all(isinstance(item, dict) and type(item.get("id")) is int for item in items))
+    require(len(items) <= MAX_ITEMS, "Listing too long to verify")
+    require(len({item["id"] for item in items}) == len(items), "Repeated items in a listing")
+    require(not key or pages[-1]["total_count"] == len(items), "Incomplete listing")
     return items
+
+
+def data_pr(api, number):
+    """The pull request, only if it is a weekly data PR of the publisher into main."""
+    pr = get(api, f"/pulls/{number}")
+    ours = (pr["user"]["login"] == PUBLISHER and pr["base"]["ref"] == "main"
+            and pr["head"]["ref"].startswith(BRANCH_PREFIX)
+            and (pr["head"]["repo"] or {}).get("full_name") == REPOSITORY)
+    return pr if ours else None
 
 
 def publisher_prs(api, start):
     """Data PRs that matter now: open ones, this week's and the last merged one, however old."""
-    rows = [row for row in listed(api, f"/issues?state=all&creator=ttap-weekly-publisher%5Bbot%5D&{NEWEST}")
-            if "pull_request" in row]
-    latest = max((row for row in rows if row["pull_request"]["merged_at"]),
-                 key=lambda row: row["pull_request"]["merged_at"], default=None)
-    wanted = [row for row in rows
-              if row["state"] == "open" or row is latest or parse_recovery_utc(row["created_at"]) >= start]
-    prs = [get(api, f"/pulls/{row['number']}") for row in wanted]
-    return [pr for pr in prs
-            if pr["user"]["login"] == PUBLISHER and pr["base"]["ref"] == "main"
-            and pr["head"]["ref"].startswith(BRANCH_PREFIX)
-            and (pr["head"]["repo"] or {}).get("full_name") == REPOSITORY]
+    rows = listed(api, f"/issues?state=all&creator=ttap-weekly-publisher%5Bbot%5D&{NEWEST}")
+    for row in rows:
+        link = row.get("pull_request")  # The publisher only opens pull requests.
+        require(type(row.get("number")) is int and row.get("state") in ("open", "closed")
+                and isinstance(row.get("created_at"), str)
+                and isinstance(link, dict) and isinstance(link.get("merged_at", 0), (str, type(None))))
+    merged = sorted((row for row in rows if row["pull_request"]["merged_at"]),
+                    key=lambda row: row["pull_request"]["merged_at"], reverse=True)
+    read = {}
+    for row in merged[:MAX_CANDIDATES]:  # A newer merge may not be a data PR: look past it.
+        read[row["number"]] = data_pr(api, row["number"])
+        if read[row["number"]]:
+            break
+    else:
+        require(len(merged) <= MAX_CANDIDATES, "The last merged data PR cannot be identified")
+    for row in rows:
+        if row["number"] not in read and (row["state"] == "open" or parse_recovery_utc(row["created_at"]) >= start):
+            read[row["number"]] = data_pr(api, row["number"])
+    return [pr for pr in read.values() if pr]
 
 
 def manifest_at(api, ref):
@@ -171,7 +196,8 @@ def findings(api, pages, now):
     # Only this week's open PR stands for this week's extraction; an older one says nothing about it.
     if main_time < start and not any(pr["state"] == "open" for pr in current):
         found.extend(extraction(api, current, start, now))
-    verified = not last or (deploy is not None and deploy["conclusion"] == "success")
+    # Closing needs proof: a visible last data PR whose deploy succeeded.
+    verified = deploy is not None and deploy["conclusion"] == "success"
     return week, found, served_time, served == main_raw and verified
 
 
@@ -232,7 +258,10 @@ def output(command, data=None):
 
 
 def gh_api(method, path, payload=None):
-    command = ["gh", "api", "--method", method, path] + (["--input", "-"] if payload else [])
+    """PAGES is a GET of a whole listing, returned as one JSON array of pages."""
+    paged = ["--paginate", "--slurp"] if method == "PAGES" else []
+    command = ["gh", "api", "--method", "GET" if paged else method, path, *paged]
+    command += ["--input", "-"] if payload else []
     return output(command, json.dumps(payload).encode() if payload else None)
 
 
