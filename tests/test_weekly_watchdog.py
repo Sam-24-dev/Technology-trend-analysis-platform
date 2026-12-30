@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -34,13 +35,17 @@ OLD = manifest(at(-152))  # last cycle's data: it expires at W+40h
 NEW = manifest(at(1))
 
 
-def pr(state="open", merged=None, author=wd.PUBLISHER, repo=wd.REPOSITORY, week="2027-01-04"):
+def pr(state="open", merged=None, author=wd.PUBLISHER, repo=wd.REPOSITORY, week="2027-01-04", number=160):
     head = {"ref": f"data/weekly-recovery-{week}", "sha": "a" * 40, "repo": {"full_name": repo}}
-    return {"number": 160, "state": state, "merged_at": merged and iso(merged), "user": {"login": author}, "head": head}
+    return {"number": number, "state": state, "merged_at": merged and iso(merged), "user": {"login": author},
+            "created_at": f"{week}T09:00:00Z", "merge_commit_sha": "b" * 40, "base": {"ref": "main"}, "head": head}
+
+
+RUN_IDS = count(1)
 
 
 def run(conclusion="success", created=1, status="completed", updated=None):
-    return {"id": 7, "event": "schedule", "status": status, "conclusion": conclusion,
+    return {"id": next(RUN_IDS), "event": "schedule", "status": status, "conclusion": conclusion,
             "created_at": iso(created), "updated_at": iso(created if updated is None else updated)}
 
 
@@ -49,6 +54,7 @@ class Fake:
         self.served, self.main, self.candidate, self.etl = served, main, candidate, etl
         self.runs, self.prs, self.deploys = list(runs), list(prs), list(deploys)
         self.issues, self.writes, self.broken, self.lost = [], [], False, False
+        self.parent, self.gets = "c" * 40, []
 
     def pages(self):
         if self.served is None:
@@ -64,13 +70,34 @@ class Fake:
         if path.startswith("/contents/"):
             raw = self.main if path.endswith("ref=main") else self.candidate
             return json.dumps({"content": base64.b64encode(raw).decode()}).encode()
-        flows, newest = "/actions/workflows", "&sort=created&direction=desc&per_page="
-        routes = {f"{flows}/etl_semanal.yml/runs?branch=main&per_page=30": {"workflow_runs": self.runs},
-                  f"{flows}/etl_semanal.yml": {"state": self.etl},
-                  f"{flows}/deploy_frontend.yml/runs?head_sha={'a' * 40}&per_page=20": {"workflow_runs": self.deploys},
-                  f"/pulls?state=all&base=main{newest}50": self.prs,
-                  f"/issues?state=all&creator=github-actions%5Bbot%5D{newest}100": self.issues[::-1]}
-        return json.dumps(routes[path]).encode()
+        return json.dumps(self.read(path)).encode()
+
+    def read(self, path):
+        """Answer exactly the queries the watchdog must send, one page at a time."""
+        self.gets.append(path)
+        flows = "/actions/workflows"
+        if path == f"{flows}/etl_semanal.yml":
+            return {"state": self.etl}
+        if path == "/git/ref/heads/main":
+            return {"object": {"sha": "c" * 40}}
+        if path == f"/git/commits/{'a' * 40}":
+            return {"parents": [{"sha": self.parent}]}
+        if path.startswith("/pulls/"):
+            return next(found for found in self.prs if path == f"/pulls/{found['number']}")
+        query, page = re.fullmatch(r"(.+)&per_page=100&page=([0-9]+)", path).groups()
+        author, newest = "/issues?state=all&creator=", "&sort=created&direction=desc"
+        lists = {f"{author}ttap-weekly-publisher%5Bbot%5D{newest}": [
+                     {"id": found["number"], "number": found["number"], "state": found["state"],
+                      "created_at": found["created_at"], "pull_request": {"merged_at": found["merged_at"]}}
+                     for found in self.prs] + [{"id": 0, "state": "open", "created_at": iso(0)}],  # not a PR
+                 f"{author}github-actions%5Bbot%5D{newest}": self.issues[::-1]}
+        keyed = {re.escape(f"{flows}/etl_semanal.yml/runs?branch=main&created=%3E%3D") + r"[0-9T:-]+Z": self.runs,
+                 re.escape(f"{flows}/deploy_frontend.yml/runs?head_sha={'a' * 40}"): self.deploys}
+        window = slice((int(page) - 1) * 100, int(page) * 100)
+        if query in lists:
+            return lists[query][window]
+        rows = next(rows for pattern, rows in keyed.items() if re.fullmatch(pattern, query))
+        return {"total_count": len(rows), "workflow_runs": rows[window]}
 
     def write(self, method, path, payload):
         self.writes.append((method, path, payload))
@@ -85,7 +112,8 @@ class Fake:
         return issue
 
     def add(self, body, author=wd.BOT):
-        self.issues.append({"number": len(self.issues) + 1, "state": "open", "body": body, "user": {"login": author}})
+        number = len(self.issues) + 1
+        self.issues.append({"id": number, "number": number, "state": "open", "body": body, "user": {"login": author}})
 
     def check(self, hours):
         self.writes = []
@@ -93,9 +121,11 @@ class Fake:
 
 
 FRESH = {"served": NEW, "main": NEW}
-MERGED = {"main": NEW, "prs": [pr("closed", merged=at(-163), week="2026-12-28"), pr("closed", merged=at(5))]}
+MERGED = {"main": NEW, "prs": [pr("closed", merged=at(-163), week="2026-12-28", number=150),
+                               pr("closed", merged=at(5))]}
 FAILED = {"deploys": [run("failure", 5)]}
 AGING = manifest(at(-152), older=at(-160))  # one dataset older than the rest expires first
+LEFT_OVER = {"prs": [pr(week="2026-12-28")], "candidate": manifest(at(-152))}
 
 
 @pytest.mark.parametrize("hours, state, expected", [
@@ -115,22 +145,29 @@ AGING = manifest(at(-152), older=at(-160))  # one dataset older than the rest ex
     (23, {"runs": [run(None, created=22.5, status="in_progress")]}, "early:etl_delayed"),
     (1.1, {"runs": [run(updated=1)]}, ""),
     (2, {"runs": [run(updated=1)]}, "early:publication_missing"),
-    (2, {"prs": [pr()], "runs": [run()]}, "early:review_needed"),
     (2, {**FRESH, "prs": [pr(week="2026-12-28")], "candidate": manifest(at(-178))}, "urgent:review_needed"),
     (2, {**FRESH, "prs": [pr()], "candidate": manifest(at(-191))}, "critical:pr_expired"),
     (2, {**FRESH, "prs": [pr()], "candidate": b"{}"}, "urgent:pr_unverifiable"),
     (2, {"prs": [pr("closed")]}, "early:pr_closed"),
-    (23, {"prs": [pr(author="someone"), pr(repo="fork/repo")]}, "early:etl_missing"),
+    (23, {"prs": [pr(author="someone"), pr(repo="fork/repo", number=161),
+                  {**pr(number=162), "base": {"ref": "release"}}]}, "early:etl_missing"),
     (6, MERGED, ""),
     (8, MERGED, "urgent:pages_stale"),
     (41, MERGED, "urgent:pages_stale critical:data_expired"),
     (6, {**MERGED, **FAILED}, "urgent:deploy_failed"),
     (6, {**FRESH, "prs": MERGED["prs"], "deploys": [run("failure", 4), run(created=5), run("skipped", 5.5)]}, ""),
     (170, {**FRESH, "prs": MERGED["prs"], **FAILED}, "urgent:deploy_failed"),
-    (6, {**FRESH, "prs": [pr("closed", merged=at(5))], **FAILED}, "urgent:deploy_failed"),
     (2, {**FRESH, "served": None}, "urgent:pages_unverifiable"),
     (2, {**FRESH, "served": manifest(at(1), names=NAMES[1:])}, "urgent:pages_unverifiable"),
     (2, {**FRESH, "served": manifest(at(3))}, "urgent:pages_unverifiable"),
+    # A data PR left over from an earlier week never hides what happens to this week's extraction.
+    (23, {**LEFT_OVER}, "early:review_needed early:etl_missing"),
+    (23, {**LEFT_OVER, "runs": [run("failure")]}, "early:review_needed early:etl_failed"),
+    (23, {**LEFT_OVER, "runs": [run()]}, "early:review_needed early:publication_missing"),
+    (5, {"runs": [{**run(None, status="queued"), "run_started_at": None}]}, "early:etl_delayed"),
+    # Production accepts data aged exactly 192 h, so it is not expired yet.
+    (40, {}, "early:etl_missing urgent:data_expiring"),
+    (2, {**FRESH, "prs": [pr()], "candidate": manifest(at(-190))}, "urgent:review_needed"),
 ])
 def test_each_state_reports_exactly_its_stages(hours, state, expected):
     fake = Fake(**state)
@@ -170,9 +207,7 @@ def test_resolved_only_after_verified_publication_and_reopens_on_recurrence_or_k
     assert fake.check(3) == [] and fake.writes == []  # nothing wrong, but nothing published yet
     fake.served, fake.main, fake.prs = NEW, manifest(at(5)), [pr("closed", merged=at(5))]
     assert fake.check(6) == [] and fake.writes == []  # Pages still behind main
-    fake.main, fake.deploys = NEW, [run(None, 5, "in_progress")]
-    assert fake.check(6) == [] and fake.writes == []  # served, but the deploy is still verifying
-    fake.prs, fake.deploys, fake.etl = [], [], "disabled_manually"
+    fake.main, fake.prs, fake.etl = NEW, [], "disabled_manually"
     fake.check(4)
     assert fake.issues[0]["state"] == "open"
     fake.etl = "active"
@@ -202,16 +237,6 @@ def test_issues_from_others_are_ignored_and_a_lost_response_creates_no_second_on
     assert fake.writes == [] and len(fake.issues) == 2
     fake.add(fake.issues[1]["body"])  # a duplicate: the oldest issue of the week keeps the record
     assert fake.check(25) and fake.writes[-1][1] == "/issues/2"
-
-
-@pytest.mark.parametrize("broken, error", [({"broken": True}, OSError), ({"main": b"{}"}, KeyError),
-                                           ({"main": b"<html>"}, ValueError)])
-def test_unreadable_signals_fail_the_job_and_write_nothing(broken, error):
-    fake = Fake(**FRESH)
-    vars(fake).update(broken)
-    with pytest.raises(error):
-        fake.check(2)
-    assert fake.writes == []
 
 
 def test_main_drives_the_real_commands(monkeypatch, tmp_path):
@@ -248,3 +273,130 @@ def test_the_watchdog_can_only_write_issues():
     gate = "if: ${{ github.ref == 'refs/heads/main' && vars.TTAP_WATCHDOG_ENABLED == 'true' }}\n"
     assert re.findall(r"(?m)^ +(if: .*\n)", text) == [gate] and "inputs" not in text
     assert "workflows: [ETL Weekly Data Refresh, Deploy Frontend]" in text
+
+
+def unmerged(total):
+    """Data PRs of an earlier week, newer in the listing than the one that matters."""
+    return [pr("closed", week="2026-12-28", number=1000 + index) for index in range(total)]
+
+
+def with_open_issue(fake):
+    fake.add("<!-- ttap-watchdog week=2027-01-04 -->")
+    return fake
+
+
+@pytest.mark.parametrize("newer", [49, 50, 99, 100, 250])
+def test_a_failed_deploy_behind_newer_pull_requests_is_never_reported_as_resolved(newer):
+    data = pr("closed", merged=at(5))
+    fake = with_open_issue(Fake(**FRESH, prs=unmerged(newer) + [data, MERGED["prs"][0]], deploys=FAILED["deploys"]))
+    assert fake.check(6) == ["urgent:deploy_failed"] and fake.issues[0]["state"] == "open"
+    assert [path for path in fake.gets if path.startswith("/pulls/")] == ["/pulls/160"]
+    # The listing holds these PRs and one issue: one request per 100 rows, and one after a full last page.
+    assert sum("ttap-weekly-publisher" in path for path in fake.gets) == (newer + 3) // 100 + 1
+
+
+def test_the_newest_run_and_the_week_issue_are_found_past_the_first_page():
+    fake = Fake(**MERGED | FRESH, deploys=[run("skipped") for _ in range(100)] + FAILED["deploys"])
+    assert fake.check(6) == ["urgent:deploy_failed"]
+    fake = Fake(runs=[run(created=0.5) for _ in range(100)] + [run("failure")])
+    assert fake.check(2) == ["early:etl_failed"]
+    fake = Fake(runs=[run("failure")])
+    fake.check(2)
+    for _ in range(100):
+        fake.add("an unrelated automated issue")
+    assert fake.check(2) == ["early:etl_failed"] and fake.writes == []
+    fake.runs, fake.served, fake.main = [], NEW, NEW
+    fake.check(3)
+    assert fake.issues[0]["state"] == "closed"
+
+
+def closed_rows(first, total=100):
+    return [{"id": number, "state": "closed", "pull_request": {"merged_at": None}, "created_at": iso(-100)}
+            for number in range(first, first + total)]
+
+
+def second_page_fails(page):
+    if page == 2:
+        raise subprocess.CalledProcessError(1, "gh")
+    return closed_rows(0)
+
+
+def publisher_listing(answer):
+    def apply(fake):
+        original = fake.read
+        fake.read = lambda path: (answer(int(path.rsplit("=", 1)[1]))
+                                  if "ttap-weekly-publisher" in path else original(path))
+    return apply
+
+
+def short_of_total(fake):
+    original = fake.read
+    fake.read = lambda path: ({**original(path), "total_count": 2} if "deploy_frontend" in path else original(path))
+
+
+@pytest.mark.parametrize("fault, error, reason", [
+    (lambda fake: setattr(fake, "broken", True), OSError, "unavailable"),
+    (lambda fake: setattr(fake, "main", b"{}"), KeyError, "generated_at_utc"),
+    (lambda fake: setattr(fake, "main", b"<html>"), ValueError, "Expecting value"),
+    (publisher_listing(lambda page: closed_rows(0, 100 if page == 1 else 50)), ValueError, "repeated"),
+    (publisher_listing(lambda page: closed_rows(page * 100)), ValueError, "too long"),
+    (publisher_listing(second_page_fails), subprocess.CalledProcessError, "gh"),
+    (short_of_total, ValueError, "Incomplete"),
+])
+def test_anything_unreadable_or_incomplete_fails_the_job_and_writes_nothing(fault, error, reason):
+    fake = with_open_issue(Fake(**FRESH, prs=[pr("closed", merged=at(5))], deploys=[run("success", 5)]))
+    fault(fake)
+    with pytest.raises(error, match=reason):
+        fake.check(6)
+    assert fake.writes == []
+
+
+@pytest.mark.parametrize("week, blocks", [("2027-01-04", False), ("2026-12-28", True)])
+def test_merging_is_recommended_only_while_the_data_pr_would_still_deploy(week, blocks):
+    for parent, stage in (("c" * 40, "review_needed"), ("d" * 40, "pr_not_deployable")):
+        fake = Fake(prs=[pr(week=week)], runs=[run()], candidate=manifest(at(-152)))
+        fake.parent = parent
+        assert any(found.endswith(stage) for found in fake.check(2))
+        body = fake.writes[0][2]["body"]
+        assert ("squash-merge it well before" in body) is (stage == "review_needed")
+        assert ("Do not merge data PR #160" in body) is (stage == "pr_not_deployable")
+        assert ("cannot be published" in body) is blocks
+
+
+def test_a_merged_data_pr_without_a_successful_deploy_keeps_the_issue_open():
+    fake = with_open_issue(Fake(**FRESH, prs=[pr("closed", merged=at(5))]))
+    for deploys in ([], [run("skipped", 5)], [run(None, 5, "queued")]):
+        fake.deploys = deploys
+        assert fake.check(6) == [] and fake.writes == []
+    fake.deploys = [run("success", 5)]
+    fake.check(6)
+    assert fake.issues[0]["state"] == "closed"
+
+
+@pytest.mark.parametrize("first, second, stage", [
+    (pr(week="2026-12-28", number=150), pr(number=161), "review_needed"),
+    (pr("closed", merged=at(1)), pr("closed", merged=at(5), number=170), "deploy_failed"),
+])
+def test_the_same_stage_on_another_data_pr_is_announced_again(first, second, stage):
+    fake = Fake(**FRESH, prs=[first], deploys=FAILED["deploys"])
+    fake.check(6)
+    fake.prs = [second]
+    assert any(found.endswith(stage) for found in fake.check(7))
+    assert f"#{second['number']}" in fake.writes[0][2]["body"] and fake.writes[0][1] == "/issues/1/comments"
+    fake.check(8)
+    assert fake.writes == []
+
+
+def test_merging_is_not_recommended_while_a_disabled_etl_would_block_the_deploy():
+    fake = Fake(etl="disabled_manually", prs=[pr()])
+    fake.check(2)
+    assert "Enable the ETL workflow before merging data PR #160" in fake.writes[0][2]["body"]
+
+
+def test_a_hand_edited_issue_without_its_record_is_not_commented_on_every_run():
+    fake = Fake(runs=[run("failure")])
+    fake.add("<!-- ttap-watchdog week=2027-01-04 -->")
+    fake.check(2)
+    assert fake.writes
+    fake.check(3)
+    assert fake.writes == []

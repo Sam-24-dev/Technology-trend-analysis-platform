@@ -1,6 +1,7 @@
 """One issue per week about the weekly refresh. Writes only issues; unreadable is never healthy."""
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -24,9 +25,11 @@ MAX_AGE = timedelta(hours=MAX_AGE_HOURS)
 EARLY_AFTER = timedelta(hours=22)  # Monday cron starts have been up to about 21 h late.
 URGENT_WITHIN = timedelta(hours=16)  # Hourly schedules here have left gaps of over 10 h.
 PAGES_GRACE, RUN_LIMIT, PUBLISH_GRACE = timedelta(hours=2), timedelta(hours=3), timedelta(minutes=15)
+PAGE_SIZE, MAX_PAGES = 100, 10  # A longer listing is an error, never a silently shortened answer.
+NEWEST = "sort=created&direction=desc"
 GUAYAQUIL = timezone(timedelta(hours=-5))  # Ecuador has no daylight saving time.
 WEEK = re.compile(r"<!-- ttap-watchdog week=([0-9]{4}-[0-9]{2}-[0-9]{2}) -->")
-NOTIFIED = re.compile(r"<!-- ttap-watchdog notified=([a-z_: ]*) -->")
+NOTIFIED = re.compile(r"<!-- ttap-watchdog notified=([a-z0-9_: ]*) -->")
 
 
 def when(moment):
@@ -47,6 +50,37 @@ def get(api, path):
     return json.loads(api("GET", f"repos/{REPOSITORY}{path}"))
 
 
+def listed(api, path, key=None):
+    """Every item of a listing, or an error: a partial answer never proves that all is well."""
+    items = []
+    for page in range(1, MAX_PAGES + 1):
+        body = get(api, f"{path}&per_page={PAGE_SIZE}&page={page}")
+        batch = body[key] if key else body
+        items += batch
+        if len(batch) < PAGE_SIZE:
+            break
+    else:
+        raise ValueError("Listing too long to verify")
+    if len({item["id"] for item in items}) != len(items) or (key and len(items) != body["total_count"]):
+        raise ValueError("Incomplete or repeated listing")
+    return items
+
+
+def publisher_prs(api, start):
+    """Data PRs that matter now: open ones, this week's and the last merged one, however old."""
+    rows = [row for row in listed(api, f"/issues?state=all&creator=ttap-weekly-publisher%5Bbot%5D&{NEWEST}")
+            if "pull_request" in row]
+    latest = max((row for row in rows if row["pull_request"]["merged_at"]),
+                 key=lambda row: row["pull_request"]["merged_at"], default=None)
+    wanted = [row for row in rows
+              if row["state"] == "open" or row is latest or parse_recovery_utc(row["created_at"]) >= start]
+    prs = [get(api, f"/pulls/{row['number']}") for row in wanted]
+    return [pr for pr in prs
+            if pr["user"]["login"] == PUBLISHER and pr["base"]["ref"] == "main"
+            and pr["head"]["ref"].startswith(BRANCH_PREFIX)
+            and (pr["head"]["repo"] or {}).get("full_name") == REPOSITORY]
+
+
 def manifest_at(api, ref):
     return base64.b64decode(get(api, f"/contents/{MANIFEST}?ref={ref}")["content"])
 
@@ -57,23 +91,31 @@ def write_issue(api, method, path, payload):
     return json.loads(api(method, f"repos/{REPOSITORY}{path}", payload))
 
 
-def review(api, pr, now):
+def review(api, pr, week, main_sha, etl_active, now):
+    name = f"data PR #{pr['number']}"
+    blocks = "" if pr["head"]["ref"] == BRANCH_PREFIX + week else " It blocks this week's data: it cannot be published."
     raw = manifest_at(api, pr["head"]["sha"])
     try:
         expiry = data_time(raw, now) + MAX_AGE
     except (ValueError, KeyError, TypeError):
-        return "urgent", "pr_unverifiable", f"The manifest of data PR #{pr['number']} cannot be validated."
-    if expiry <= now:
-        return "critical", "pr_expired", f"Data PR #{pr['number']} expired {when(expiry)}. Close it without merging."
+        return "urgent", "pr_unverifiable", f"The manifest of {name} cannot be validated.{blocks}"
+    if expiry < now:
+        return "critical", "pr_expired", f"Do not merge {name}: it expired {when(expiry)}. Close it.{blocks}"
+    # The deploy only admits a data commit whose single parent is still the head of main.
+    if [parent["sha"] for parent in get(api, f"/git/commits/{pr['head']['sha']}")["parents"]] != [main_sha]:
+        return "urgent", "pr_not_deployable", f"Do not merge {name}: main moved, so it would not deploy.{blocks}"
+    action = f"Review {name}" if etl_active else f"Enable the ETL workflow before merging {name}"
     return ("urgent" if expiry - now < URGENT_WITHIN else "early", "review_needed",
-            f"Review data PR #{pr['number']} and squash-merge it before {when(expiry)}. Do not use Update branch.")
+            f"{action}; squash-merge it well before {when(expiry)}, as the deploy rechecks freshness. "
+            f"Do not use Update branch.{blocks}")
 
 
 def extraction(api, current, start, now):
     if any(not pr["merged_at"] for pr in current):
         return [("early", "pr_closed", "This week's data PR was closed without merging.")]
-    listed = get(api, "/actions/workflows/etl_semanal.yml/runs?branch=main&per_page=30")["workflow_runs"]
-    runs = [run for run in listed if run["event"] in ("schedule", "workflow_dispatch")  # Fork PRs list here too.
+    path = f"/actions/workflows/etl_semanal.yml/runs?branch=main&created=%3E%3D{start:%Y-%m-%dT%H:%M:%SZ}"
+    runs = [run for run in listed(api, path, "workflow_runs")
+            if run["event"] in ("schedule", "workflow_dispatch")  # Fork PRs list here too.
             and parse_recovery_utc(run["created_at"]) >= start]
     if not runs:
         late = now - start >= EARLY_AFTER
@@ -81,7 +123,7 @@ def extraction(api, current, start, now):
     last = max(runs, key=lambda run: run["created_at"])
     stage = None
     if last["status"] != "completed":
-        started = last.get("run_started_at", last["created_at"])  # A re-run keeps its old created_at.
+        started = last.get("run_started_at") or last["created_at"]  # A re-run keeps its old created_at.
         if now - parse_recovery_utc(started) > RUN_LIMIT or now - start >= EARLY_AFTER:
             stage = "etl_delayed"
     elif last["conclusion"] != "success":
@@ -104,63 +146,68 @@ def findings(api, pages, now):
         found.append(("urgent", "pages_unverifiable", "The served manifest cannot be read or validated."))
     expiry = (served_time or main_time) + MAX_AGE
     if expiry - now < URGENT_WITHIN:
-        level, stage = ("critical", "data_expired") if expiry <= now else ("urgent", "data_expiring")
+        level, stage = ("critical", "data_expired") if expiry < now else ("urgent", "data_expiring")
         found.append((level, stage, f"Published data expiry: {when(expiry)}."))
-    prs = [pr for pr in get(api, "/pulls?state=all&base=main&sort=created&direction=desc&per_page=50")
-           if pr["user"]["login"] == PUBLISHER and pr["head"]["ref"].startswith(BRANCH_PREFIX)
-           and (pr["head"]["repo"] or {}).get("full_name") == REPOSITORY]
+    prs = publisher_prs(api, start)
     waiting = [pr for pr in prs if pr["state"] == "open"]
-    if get(api, "/actions/workflows/etl_semanal.yml")["state"] != "active":
+    current = [pr for pr in prs if pr["head"]["ref"] == BRANCH_PREFIX + week]
+    etl_active = get(api, "/actions/workflows/etl_semanal.yml")["state"] == "active"
+    if not etl_active:
         found.append(("urgent" if waiting else "early", "etl_disabled",
                       "The ETL workflow is disabled: no extraction, and a data PR would not deploy."))
-    found.extend(review(api, pr, now) for pr in waiting)
+    if waiting:
+        main_sha = get(api, "/git/ref/heads/main")["object"]["sha"]
+        found.extend(review(api, pr, week, main_sha, etl_active, now) for pr in waiting)
     behind = served is not None and served != main_raw
     last = max((pr for pr in prs if pr["merged_at"]), key=lambda pr: pr["merged_at"], default=None)
     if last:  # A failed deploy stays reported until it succeeds or a newer data PR is merged.
-        path = f"/actions/workflows/deploy_frontend.yml/runs?head_sha={last['head']['sha']}&per_page=20"
-        runs = [run for run in get(api, path)["workflow_runs"] if run["conclusion"] != "skipped"]
+        path = f"/actions/workflows/deploy_frontend.yml/runs?head_sha={last['head']['sha']}"
+        runs = [run for run in listed(api, path, "workflow_runs") if run["conclusion"] != "skipped"]
         deploy = max(runs, key=lambda run: run["created_at"], default=None)
         if deploy and deploy["status"] == "completed" and deploy["conclusion"] != "success":
             found.append(("urgent", "deploy_failed", f"Deploy Frontend failed for data PR #{last['number']}."))
     if behind and (not last or now - parse_recovery_utc(last["merged_at"]) > PAGES_GRACE):
         found.append(("urgent", "pages_stale", "The served manifest differs from the one on main."))
-    if main_time < start and not waiting:
-        found.extend(extraction(api, [pr for pr in prs if pr["head"]["ref"] == BRANCH_PREFIX + week], start, now))
-    return week, found, served_time, served == main_raw and not (deploy and deploy["status"] != "completed")
+    # Only this week's open PR stands for this week's extraction; an older one says nothing about it.
+    if main_time < start and not any(pr["state"] == "open" for pr in current):
+        found.extend(extraction(api, current, start, now))
+    verified = not last or (deploy is not None and deploy["conclusion"] == "success")
+    return week, found, served_time, served == main_raw and verified
 
 
 def weekly_issues(api):
     issues = {}
-    path = "/issues?state=all&creator=github-actions%5Bbot%5D&sort=created&direction=desc&per_page=100"
-    for issue in get(api, path):
+    for issue in listed(api, f"/issues?state=all&creator=github-actions%5Bbot%5D&{NEWEST}"):
         match = WEEK.search(issue.get("body") or "")
         if match and "pull_request" not in issue and issue["user"]["login"] == BOT:
             issues[match[1]] = issue  # newest first, so the oldest one wins
     return issues
 
 
-def marked(body, pairs):
-    return NOTIFIED.sub(f"<!-- ttap-watchdog notified={' '.join(sorted(pairs))} -->", body)
+def marked(body, keys):
+    line = f"<!-- ttap-watchdog notified={' '.join(sorted(keys))} -->"
+    return NOTIFIED.sub(line, body) if NOTIFIED.search(body) else f"{body}\n{line}"  # restored if edited away
 
 
 def alert(api, issue, week, found, served_time, now):
-    pairs = {f"{level}:{stage}" for level, stage, _ in found}
+    # A message is announced once. Another PR, run or date makes it a new one.
+    keys = {f"{level}:{stage}:{hashlib.sha256(detail.encode()).hexdigest()[:8]}" for level, stage, detail in found}
     ordered = sorted(found, key=lambda item: ("critical", "urgent", "early").index(item[0]))
     served = f"extracted {when(served_time)}, expires {when(served_time + MAX_AGE)}" if served_time else "unknown"
     lines = [f"- **{level.upper()}** `{stage}`: {detail}" for level, stage, detail in ordered]
     text = "\n".join([f"@{OWNER} the weekly refresh needs attention.", "", *lines, "",
                       f"Served data: {served}.", f"Checked {when(now)}."])
     if not issue:
-        body = f"{text}\n<!-- ttap-watchdog week={week} -->\n<!-- ttap-watchdog notified= -->"
+        body = f"{text}\n<!-- ttap-watchdog week={week} -->"
         write_issue(api, "POST", "/issues", {"title": f"Weekly data refresh {week} needs attention",
-                    "labels": ["watchdog"], "assignees": [OWNER], "body": marked(body, pairs)})
+                    "labels": ["watchdog"], "assignees": [OWNER], "body": marked(body, keys)})
         return
     seen = set((NOTIFIED.search(issue["body"]) or ["", ""])[1].split())
-    if pairs - seen:
+    if keys - seen:
         # Comment first: if recording it fails, the next run repeats rather than loses it.
         path = f"/issues/{issue['number']}"
         write_issue(api, "POST", f"{path}/comments", {"body": text})
-        write_issue(api, "PATCH", path, {"state": "open", "body": marked(issue["body"], seen | pairs)})
+        write_issue(api, "PATCH", path, {"state": "open", "body": marked(issue["body"], seen | keys)})
 
 
 def check(api, pages, now):
